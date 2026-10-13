@@ -264,6 +264,32 @@ body {
     font-variant-numeric: tabular-nums;
 }
 
+.credit-note-lines-table {
+    min-width: 50rem;
+    table-layout: fixed;
+}
+
+.credit-note-description-column { width: 40%; }
+.credit-note-quantity-column { width: 13%; }
+.credit-note-unit-price-column { width: 18%; }
+.credit-note-line-total-column { width: 18%; }
+.credit-note-action-column { width: 4rem; }
+
+.credit-note-lines-table .credit-note-line-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 0.5rem 0.55rem;
+    border: 1px solid var(--portal-border);
+    border-radius: 6px;
+    color: var(--portal-text);
+}
+
+.credit-note-lines-table output {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
 .credit-note-list-table {
     min-width: 58rem;
     table-layout: fixed;

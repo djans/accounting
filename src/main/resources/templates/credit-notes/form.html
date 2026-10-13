@@ -41,21 +41,35 @@
                         </div>
                     </div>
                     <div class="table-responsive">
-                        <table class="table-portal">
+                        <table class="table-portal credit-note-lines-table"
+                               th:attr="data-locale=${#locale.toLanguageTag()},
+                                        data-currency=${invoice.company.currency}">
+                            <colgroup>
+                                <col class="credit-note-description-column"/>
+                                <col class="credit-note-quantity-column"/>
+                                <col class="credit-note-unit-price-column"/>
+                                <col class="credit-note-line-total-column"/>
+                                <col class="credit-note-action-column"/>
+                            </colgroup>
                             <thead><tr>
                                 <th th:text="#{table.description}">Description</th>
                                 <th class="num" th:text="#{table.quantity}">Quantity</th>
                                 <th class="num" th:text="#{table.unitPrice}">Unit price</th>
+                                <th class="num" th:text="#{creditNotes.form.lineTotal}">Line total</th>
                                 <th></th>
                             </tr></thead>
                             <tbody id="creditNoteLines">
                             <tr th:each="line : ${lines}">
                                 <td><input type="text" name="descriptions" maxlength="500"
+                                           class="credit-note-line-input"
                                            th:value="${line.description}" required="required"/></td>
                                 <td><input type="number" name="quantities" min="0" step="0.01"
+                                           class="credit-note-line-input num"
                                            th:value="${line.quantity}" required="required"/></td>
                                 <td><input type="number" name="unitPrices" min="0" step="0.01"
+                                           class="credit-note-line-input num"
                                            th:value="${line.unitPrice}" required="required"/></td>
+                                <td class="num"><output data-credit-line-total>—</output></td>
                                 <td>
                                     <button type="button" class="btn-portal btn-icon-action btn-icon-delete"
                                             data-remove-credit-line="true"
@@ -67,15 +81,26 @@
                                 </td>
                             </tr>
                             </tbody>
+                            <tfoot>
+                            <tr>
+                                <td colspan="3" class="num">
+                                    <span th:text="#{creditNotes.form.linesTotal}">Lines subtotal</span>
+                                </td>
+                                <td class="num"><output id="creditNoteLinesTotal">—</output></td>
+                                <td></td>
+                            </tr>
+                            </tfoot>
                         </table>
                     </div>
                     <template id="creditNoteLineTemplate">
                         <tr>
-                            <td><input type="text" name="descriptions" maxlength="500" required="required"/></td>
+                            <td><input type="text" name="descriptions" maxlength="500"
+                                       class="credit-note-line-input" required="required"/></td>
                             <td><input type="number" name="quantities" min="0" step="0.01"
-                                       value="1" required="required"/></td>
+                                       class="credit-note-line-input num" value="1" required="required"/></td>
                             <td><input type="number" name="unitPrices" min="0" step="0.01"
-                                       value="0" required="required"/></td>
+                                       class="credit-note-line-input num" value="0" required="required"/></td>
+                            <td class="num"><output data-credit-line-total>—</output></td>
                             <td>
                                 <button type="button" class="btn-portal btn-icon-action btn-icon-delete"
                                         data-remove-credit-line="true"
@@ -113,6 +138,31 @@
         const tbody = document.getElementById('creditNoteLines');
         const template = document.getElementById('creditNoteLineTemplate');
         const addButton = document.getElementById('addCreditNoteLine');
+        const table = tbody.closest('.credit-note-lines-table');
+        const totalOutput = document.getElementById('creditNoteLinesTotal');
+        const moneyFormatter = new Intl.NumberFormat(table.dataset.locale, {
+            style: 'currency',
+            currency: table.dataset.currency
+        });
+
+        function roundedCents(amount) {
+            return Math.round((amount + Number.EPSILON * Math.max(1, Math.abs(amount))) * 100);
+        }
+
+        function updateLineTotals() {
+            let subtotalCents = 0;
+            tbody.querySelectorAll('tr').forEach(function (row) {
+                const quantity = Number(row.querySelector('[name="quantities"]').value);
+                const unitPrice = Number(row.querySelector('[name="unitPrices"]').value);
+                const lineCents = Number.isFinite(quantity) && Number.isFinite(unitPrice)
+                    ? roundedCents(quantity * unitPrice)
+                    : 0;
+                subtotalCents += lineCents;
+                row.querySelector('[data-credit-line-total]').textContent =
+                    moneyFormatter.format(lineCents / 100);
+            });
+            totalOutput.textContent = moneyFormatter.format(subtotalCents / 100);
+        }
 
         function updateRemoveButtons() {
             const buttons = tbody.querySelectorAll('[data-remove-credit-line]');
@@ -132,8 +182,10 @@
         addButton.addEventListener('click', function () {
             tbody.appendChild(template.content.cloneNode(true));
             updateRemoveButtons();
+            updateLineTotals();
             initializeTooltips(tbody.lastElementChild);
         });
+        tbody.addEventListener('input', updateLineTotals);
         tbody.addEventListener('click', function (event) {
             const target = event.target;
             if (!(target instanceof Element)) {
@@ -143,9 +195,11 @@
             if (removeButton && tbody.querySelectorAll('tr').length > 1) {
                 removeButton.closest('tr').remove();
                 updateRemoveButtons();
+                updateLineTotals();
             }
         });
         updateRemoveButtons();
+        updateLineTotals();
         initializeTooltips(document);
     });
 </script>

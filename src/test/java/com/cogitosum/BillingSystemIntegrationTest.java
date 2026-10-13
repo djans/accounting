@@ -184,6 +184,8 @@ public class BillingSystemIntegrationTest {
                         .with(user("test-admin@example.test").roles("ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Create a credit note")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Line total")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Lines subtotal")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("title=\"Add line\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
                         "title=\"Remove credit note line\"")));
