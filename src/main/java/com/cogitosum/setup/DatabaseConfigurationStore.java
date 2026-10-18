@@ -16,6 +16,9 @@ import java.util.Properties;
 @Component
 public class DatabaseConfigurationStore {
 
+    private static final Path APPLICATION_CONFIGURATION_FILE =
+            Path.of("c:/accounting/database/database.properties");
+
     private final Path configurationFile;
 
     public DatabaseConfigurationStore() {
@@ -27,11 +30,14 @@ public class DatabaseConfigurationStore {
     }
 
     private static Path defaultConfigurationPath() {
-        String configuredPath = System.getenv("APP_DATABASE_CONFIG_PATH");
+        return resolveConfigurationPath(System.getenv("APP_DATABASE_CONFIG_PATH"));
+    }
+
+    static Path resolveConfigurationPath(String configuredPath) {
         if (configuredPath != null && !configuredPath.isBlank()) {
             return Path.of(configuredPath.trim());
         }
-        return Path.of(System.getProperty("user.home"), ".accounting", "database.properties");
+        return APPLICATION_CONFIGURATION_FILE;
     }
 
     public boolean isConfigured() {

@@ -26,14 +26,17 @@ the application to initialize the schema.
 
 MySQL setup requires credentials that can create the selected database. SQLite
 creates a new database file. The saved settings are stored outside the
-repository at `${user.home}/.accounting/database.properties` by default.
-Override the file location with `APP_DATABASE_CONFIG_PATH`. Oracle and DB2 are
-not supported. Changing the engine during first-run setup does not migrate
+repository at `c:/accounting/database/database.properties` by default.
+Override the file location with `APP_DATABASE_CONFIG_PATH`; Spring Boot and the
+configuration store use the same override. Oracle and DB2 are not supported.
+Changing the engine during first-run setup does not migrate
 existing data. After setup, a SuperAdmin can use **Administration / Database
-engine migration** to copy all application data between MySQL and
+engine migration** to copy application-schema data between MySQL and
 SQLite in either direction. The destination schema is recreated, so all
-destination data is replaced; back up both databases and stop other application
-users and instances from using the installation during the copy. MySQL
+destination data is replaced. Source tables and columns absent from the target
+application schema are skipped and listed after migration; their data is not
+copied. Back up both databases and stop other application users and instances
+from using the installation during the copy. MySQL
 migration needs a destination JDBC URL, username, password, and privileges to
 create the database and create/drop its tables; SQLite migration needs a
 writable file path on the application host. The destination connection is
@@ -214,6 +217,8 @@ initializing an empty database.
   accounts payable balances.
 - Tax agencies, codes, filing periods, calculations, and reconciliation.
 - Bank reconciliation, transfers, cheques, and credit-card charges.
+- Investment accounts, dated position valuations, performance history, and
+  recorded transfers (see [`INVESTMENTS.md`](INVESTMENTS.md)).
 - CSV and OFX/QFX bank statement import with company-specific categorization suggestions (see [`BANK_RECONCILIATION.md`](BANK_RECONCILIATION.md)).
 - Invoice and bill attachments, PDF generation, optional invoice email, and database backup/restore.
 - MySQL and SQLite persistence.
@@ -260,6 +265,7 @@ measurements are displayed in B, KiB, MiB, GiB, TiB, or PiB as appropriate.
 - [`API_DOCUMENTATION.md`](API_DOCUMENTATION.md) — current REST endpoint inventory.
 - [`GENERAL_JOURNAL_GUIDE.md`](GENERAL_JOURNAL_GUIDE.md) — journal workflows and examples.
 - [`BANK_RECONCILIATION.md`](BANK_RECONCILIATION.md) — statement imports, duplicate detection, and categorization rules.
+- [`INVESTMENTS.md`](INVESTMENTS.md) — investment account setup, valuation snapshots, CSV imports, transfers, and currency handling.
 - [`ARCHITECTURE.md`](../ARCHITECTURE.md) — application layers, database setup, and schema lifecycle.
 - [`SCHEMA_VERSIONING.md`](SCHEMA_VERSIONING.md) — schema update and migration procedure.
 - [`INITIAL_DATA_MIGRATION_V1.md`](INITIAL_DATA_MIGRATION_V1.md) — initial-data import package contract.

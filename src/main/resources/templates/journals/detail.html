@@ -16,42 +16,64 @@
                         <span class="badge-pill"
                               th:classappend="${' ' + #strings.toLowerCase(journal.status.name())}"
                               th:text="${#messages.msg('journal.status.' + journal.status.name())}"></span>
+                        <span th:if="${journalReconciliationStatus != null}"
+                              class="badge-pill"
+                              th:classappend="${journalReconciliationStatus == 'cleared'} ? ' paid' : ' pending'"
+                              th:text="${#messages.msg('journal.entry.' + journalReconciliationStatus)}">
+                            Not cleared
+                        </span>
                     </span>
                     <span>
                         <a th:if="${directJournal}" th:href="@{/journals/{id}/copy(id=${journal.id})}"
-                           class="btn-portal btn-ghost btn-sm">
-                            <i class="bi bi-copy"></i>
-                            <span th:text="#{journal.copyDraft}">Copy to a new draft</span>
+                           class="btn-portal btn-icon-action btn-icon-edit"
+                           data-bs-toggle="tooltip" data-bs-placement="top"
+                           th:title="#{journal.copyDraft}" th:attr="aria-label=#{journal.copyDraft}">
+                            <i class="bi bi-copy" aria-hidden="true"></i>
+                        </a>
+                        <a th:if="${bankCategorizationExampleAvailable}"
+                           th:href="@{/reconcile/rules/from-journal/{id}(id=${journal.id})}"
+                           class="btn-portal btn-icon-action btn-icon-edit"
+                           data-bs-toggle="tooltip" data-bs-placement="top"
+                           th:title="#{journal.createBankRule}" th:attr="aria-label=#{journal.createBankRule}">
+                            <i class="bi bi-tags" aria-hidden="true"></i>
                         </a>
                         <a th:if="${journal.status.name() == 'DRAFT'}"
                            th:href="@{/journals/{id}/edit(id=${journal.id})}"
                            class="btn-portal btn-icon-action btn-icon-edit"
+                           data-bs-toggle="tooltip" data-bs-placement="top"
                            th:title="#{btn.edit}" th:attr="aria-label=#{btn.edit}">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
                         </a>
                         <a th:if="${journal.status.name() == 'POSTED' and postedJournalEditingEnabled}"
                            th:href="@{/journals/{id}/edit(id=${journal.id})}"
                            class="btn-portal btn-icon-action btn-icon-edit"
+                           data-bs-toggle="tooltip" data-bs-placement="top"
                            th:title="#{journal.editPosted}" th:attr="aria-label=#{journal.editPosted}">
                             <i class="bi bi-pencil" aria-hidden="true"></i>
                         </a>
                         <form th:if="${journal.status.name() == 'DRAFT'}"
                               th:action="@{/journals/{id}/post(id=${journal.id})}" method="post" style="display:inline">
                             <input type="hidden" name="postedBy" value="portal-user"/>
-                            <button class="btn-portal btn-success btn-sm"
-                                    onclick="return confirm('Post to General Ledger? This updates account balances.')">
-                                <i class="bi bi-check2-circle"></i> Post to GL
+                            <button class="btn-portal btn-icon-action btn-icon-save"
+                                    data-bs-toggle="tooltip" data-bs-placement="top"
+                                    th:title="#{journal.postToLedger}"
+                                    th:attr="aria-label=#{journal.postToLedger},data-confirm-message=#{journal.postToLedgerConfirm}"
+                                    onclick="return confirm(this.dataset.confirmMessage)">
+                                <i class="bi bi-check2-circle" aria-hidden="true"></i>
                             </button>
                         </form>
                         <button th:if="${journal.status.name() == 'POSTED'}"
-                                class="btn-portal btn-ghost btn-sm"
+                                type="button" class="btn-portal btn-icon-action btn-icon-delete"
+                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                th:title="#{btn.reverse}" th:attr="aria-label=#{btn.reverse}"
                                 onclick="document.getElementById('reverseDialog').style.display='block'">
-                            <i class="bi bi-arrow-counterclockwise"></i> Reverse
+                            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
                         </button>
                         <form th:if="${journal.status.name() == 'DRAFT'}"
                               th:action="@{/journals/{id}/delete(id=${journal.id})}" method="post" style="display:inline"
                               th:attr="data-confirm-message=#{document.deleteDraftConfirm}">
                             <button type="submit" class="btn-portal btn-icon-action btn-icon-delete"
+                                    data-bs-toggle="tooltip" data-bs-placement="top"
                                     th:title="#{btn.delete}" th:attr="aria-label=#{btn.delete}"
                                     onclick="return confirm(this.form.dataset.confirmMessage)">
                                 <i class="bi bi-x-lg" aria-hidden="true"></i>
@@ -67,8 +89,17 @@
                             <input type="text" name="reason" required th:placeholder="#{form.reversalReasonPlaceholder}"/>
                         </div>
                         <div class="form-actions">
-                            <button type="button" class="btn-portal btn-ghost" onclick="document.getElementById('reverseDialog').style.display='none'" th:text="#{btn.cancel}">Cancel</button>
-                            <button type="submit" class="btn-portal" th:text="#{btn.reverse}">Reverse</button>
+                            <button type="button" class="btn-portal btn-icon-action btn-icon-edit"
+                                    data-bs-toggle="tooltip" data-bs-placement="top"
+                                    th:title="#{btn.cancel}" th:attr="aria-label=#{btn.cancel}"
+                                    onclick="document.getElementById('reverseDialog').style.display='none'">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i>
+                            </button>
+                            <button type="submit" class="btn-portal btn-icon-action btn-icon-delete"
+                                    data-bs-toggle="tooltip" data-bs-placement="top"
+                                    th:title="#{btn.reverse}" th:attr="aria-label=#{btn.reverse}">
+                                <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                            </button>
                         </div>
                     </form>
                 </div>
@@ -108,11 +139,12 @@
                             <input id="postedJournalDate" type="date" name="journalDate"
                                    th:value="${journal.journalDate}" required />
                         </div>
-                        <button type="submit" class="btn-portal btn-danger"
-                                th:text="#{journal.postedDateEdit.submit}"
-                                th:attr="data-confirm-message=#{journal.postedDateEdit.confirm}"
+                        <button type="submit" class="btn-portal btn-icon-action btn-icon-edit"
+                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                th:title="#{journal.postedDateEdit.submit}"
+                                th:attr="aria-label=#{journal.postedDateEdit.submit},data-confirm-message=#{journal.postedDateEdit.confirm}"
                                 onclick="return confirm(this.dataset.confirmMessage)">
-                            Change posted date
+                            <i class="bi bi-calendar-check" aria-hidden="true"></i>
                         </button>
                     </form>
                 </div>
@@ -135,6 +167,7 @@
                         <th th:text="#{table.name}">Name</th>
                         <th th:text="#{table.taxItem}">Tax Item</th>
                         <th th:text="#{table.description}">Description</th>
+                        <th th:text="#{journal.entry.reconciliationStatus}">Bank reconciliation</th>
                         <th class="num" th:text="#{table.debit}">Debit</th>
                         <th class="num" th:text="#{table.credit}">Credit</th>
                     </tr>
@@ -146,6 +179,16 @@
                         <td th:text="${e.customer != null ? e.customer.businessName : (e.vendor != null ? e.vendor.businessName : (e.taxAgency != null ? e.taxAgency.name : '—'))}">—</td>
                         <td th:text="${e.taxItem != null ? e.taxItem.code + ' — ' + e.taxItem.name : '—'}">—</td>
                         <td th:text="${e.description}">…</td>
+                        <td>
+                            <span th:if="${e.account.category != null and e.account.category.name() == 'BANK'}"
+                                  class="badge-pill"
+                                  th:classappend="${e.cleared} ? ' paid' : ' pending'"
+                                  th:text="${e.cleared} ? #{journal.entry.cleared} : #{journal.entry.notCleared}">
+                                Not cleared
+                            </span>
+                            <span th:unless="${e.account.category != null and e.account.category.name() == 'BANK'}"
+                                  class="text-muted">—</span>
+                        </td>
                         <td class="num"
                             th:text="${e.debit != null and e.debit.signum() != 0 ? #numbers.formatCurrency(e.debit) : ''}">
                         </td>
@@ -156,7 +199,7 @@
                     </tbody>
                     <tfoot>
                     <tr style="font-weight:600">
-                        <td colspan="5" style="text-align:right" th:text="#{table.totals}">Totals</td>
+                        <td colspan="6" style="text-align:right" th:text="#{table.totals}">Totals</td>
                         <td class="num" th:text="${#numbers.formatCurrency(totalDr)}">$0</td>
                         <td class="num" th:text="${#numbers.formatCurrency(totalCr)}">$0</td>
                     </tr>
@@ -166,5 +209,12 @@
         </section>
     </main>
 </div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+</script>
 </body>
 </html>

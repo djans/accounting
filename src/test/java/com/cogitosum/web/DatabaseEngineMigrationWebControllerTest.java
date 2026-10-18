@@ -3,6 +3,7 @@ package com.cogitosum.web;
 import com.cogitosum.service.DatabaseMigrationService;
 import com.cogitosum.service.UserShortIdService;
 import com.cogitosum.service.DatabaseMigrationService.MigrationException;
+import com.cogitosum.service.DatabaseMigrationService.MigrationResult;
 import com.cogitosum.service.DatabaseMigrationService.MysqlConnectionDetails;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.LoggerContext;
@@ -25,6 +26,8 @@ import static org.mockito.Mockito.doReturn;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
@@ -146,6 +149,26 @@ class DatabaseEngineMigrationWebControllerTest {
             logger.detachAppender(appender);
             appender.stop();
         }
+    }
+
+    @Test
+    void reportsSourceTablesSkippedDuringMigration() throws Exception {
+        when(migrationService.migrateToSqlite("C:\\data\\migrated.sqlite"))
+                .thenReturn(new MigrationResult(
+                        "mysql", "sqlite", 3, List.of("bank_accounts"),
+                        List.of("customers.payment_terms_days")));
+
+        mockMvc.perform(post("/admin/database/migrate/sqlite")
+                        .principal(admin("admin@example.test"))
+                        .param("confirmation", "MIGRATE")
+                        .param("confirmReplacement", "true")
+                        .param("sqlitePath", "C:\\data\\migrated.sqlite"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/admin/database/migrate/complete"))
+                .andExpect(flash().attribute("flashInfo",
+                        org.hamcrest.Matchers.allOf(
+                                org.hamcrest.Matchers.containsString("bank_accounts"),
+                                org.hamcrest.Matchers.containsString("customers.payment_terms_days"))));
     }
 
     private ListAppender<ILoggingEvent> attachAppender(Logger logger) {

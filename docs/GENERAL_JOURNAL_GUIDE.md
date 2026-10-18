@@ -47,7 +47,9 @@ Individual debit/credit lines within a journal.
 - Each entry must reference an account from the Chart of Accounts
 
 ### General Ledger
-Maintains running balances for each account automatically updated when journals are posted.
+Maintains posted journal activity for each account. The web ledger, dashboard account balances, and Chart of Accounts use the same natural-side ending balance: the applicable opening balance plus posted journal activity after its opening-balance date. The opening balance is a starting baseline and does not itself post a journal; debit and credit totals remain totals of posted journal entries. Opening balances must be represented by a balanced opening journal when they are to form part of the accounting ledger and trial balance.
+
+Bank reconciliation is tracked separately for each journal line and does not replace the journal's `POSTED` status: posting records the entry in the ledger, while clearing confirms a bank-account line against a bank statement. The journal list and detail show an aggregate reconciliation indicator beside the posted status (`Cleared`, `Partially cleared`, or `Not cleared`) when the journal contains bank-account lines; the detail also shows the state of each bank-account line. In the journal list, status indicators are borderless icons with accessible labels, and the inline checkboxes show journals matching any selected journal or reconciliation status. `All` and `None` checkboxes select or clear every status at once. Date filtering is also available; custom date inputs appear only for the custom-range preset. The list's posted column displays the posting date without its time.
 
 ## API Endpoints
 

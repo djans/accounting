@@ -340,9 +340,15 @@ public class AccountingReportService {
     }
 
     public List<Map<String, Object>> getAccountTransactions(Long accountId) {
+        return getAccountTransactions(accountId, null, null);
+    }
+
+    public List<Map<String, Object>> getAccountTransactions(Long accountId, LocalDate from, LocalDate to) {
         List<JournalEntry> entries = journalEntryRepository.findByJournalCompanyIdAndAccountId(
                 companyContext.requireCompanyId(), accountId);
         return entries.stream()
+                .filter(entry -> from == null || !entry.getJournal().getJournalDate().isBefore(from))
+                .filter(entry -> to == null || !entry.getJournal().getJournalDate().isAfter(to))
                 .map(e -> {
                     Map<String, Object> row = new HashMap<>();
                     row.put("date", e.getJournal().getJournalDate());

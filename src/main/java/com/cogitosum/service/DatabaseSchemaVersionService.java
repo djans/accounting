@@ -7,10 +7,13 @@ import org.springframework.stereotype.Service;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.sql.Date;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -21,6 +24,34 @@ public class DatabaseSchemaVersionService {
 
     public static final SchemaVersion BASELINE_VERSION = new SchemaVersion(1, 0, 0);
     public static final String VERSION_TABLE = "schema_version_history";
+    private static final List<SqliteDateColumn> SQLITE_DATE_COLUMNS = List.of(
+            new SqliteDateColumn("bank_reconciliation_report_lines", "transaction_date"),
+            new SqliteDateColumn("bank_reconciliation_sessions", "statement_date"),
+            new SqliteDateColumn("bank_transactions", "transaction_date"),
+            new SqliteDateColumn("bills", "bill_date"),
+            new SqliteDateColumn("bills", "due_date"),
+            new SqliteDateColumn("bill_payments", "payment_date"),
+            new SqliteDateColumn("chart_of_accounts", "opening_balance_date"),
+            new SqliteDateColumn("credit_card_charges", "charge_date"),
+            new SqliteDateColumn("credit_notes", "credit_note_date"),
+            new SqliteDateColumn("credit_note_allocations", "allocation_date"),
+            new SqliteDateColumn("credit_note_allocations", "reversal_date"),
+            new SqliteDateColumn("credit_note_refunds", "refund_date"),
+            new SqliteDateColumn("fiscal_years", "start_date"),
+            new SqliteDateColumn("fiscal_years", "end_date"),
+            new SqliteDateColumn("fiscal_years", "closed_date"),
+            new SqliteDateColumn("general_journals", "journal_date"),
+            new SqliteDateColumn("invoices", "invoice_date"),
+            new SqliteDateColumn("invoices", "due_date"),
+            new SqliteDateColumn("investment_snapshots", "snapshot_date"),
+            new SqliteDateColumn("investment_transfers", "transfer_date"),
+            new SqliteDateColumn("payments", "payment_date"),
+            new SqliteDateColumn("tax_filing_periods", "period_start"),
+            new SqliteDateColumn("tax_filing_periods", "period_end"),
+            new SqliteDateColumn("tax_filing_periods", "filed_date"),
+            new SqliteDateColumn("tax_filing_periods", "paid_date"),
+            new SqliteDateColumn("transfers", "transfer_date"),
+            new SqliteDateColumn("written_cheques", "cheque_date"));
 
     private static final List<SchemaMigration> MIGRATIONS = List.of(
             new SchemaMigration(
@@ -86,6 +117,36 @@ public class DatabaseSchemaVersionService {
                     "database.schema.version.1.10.0.title",
                     "database.schema.version.1.10.0.description",
                     "db/migration/V1_10_0__credit_note_allocations.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 11, 0),
+                    "database.schema.version.1.11.0.title",
+                    "database.schema.version.1.11.0.description",
+                    "db/migration/V1_11_0__customer_profile_fields.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 12, 0),
+                    "database.schema.version.1.12.0.title",
+                    "database.schema.version.1.12.0.description",
+                    "db/migration/V1_12_0__payment_vendor_and_date_fixes.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 13, 0),
+                    "database.schema.version.1.13.0.title",
+                    "database.schema.version.1.13.0.description",
+                    "db/migration/V1_13_0__sqlite_date_compatibility.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 14, 0),
+                    "database.schema.version.1.14.0.title",
+                    "database.schema.version.1.14.0.description",
+                    "db/migration/V1_14_0__sqlite_jdbc_date_storage.sql",
+                    true),
+            new SchemaMigration(
+                    new SchemaVersion(1, 15, 0),
+                    "database.schema.version.1.15.0.title",
+                    "database.schema.version.1.15.0.description",
+                    "db/migration/V1_15_0__investment_module.sql",
                     false));
 
     private final DataSource dataSource;
@@ -139,6 +200,16 @@ public class DatabaseSchemaVersionService {
                         applyCreditNoteRefunds(connection);
                     } else if (migration.version().equals(new SchemaVersion(1, 10, 0))) {
                         applyCreditNoteAllocations(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 11, 0))) {
+                        applyCustomerProfileFields(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 12, 0))) {
+                        applyPaymentVendorAndDateFixes(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 13, 0))) {
+                        normalizeLegacySqliteDates(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 14, 0))) {
+                        convertLegacySqliteDateStorage(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 15, 0))) {
+                        applyInvestmentSchema(connection);
                     } else if (!migration.columnAlreadyExists() || !columnExists(
                             connection, migration.idempotencyTable(), migration.idempotencyColumn())) {
                         ClassPathResource script = new ClassPathResource(migration.resource());
@@ -221,10 +292,11 @@ public class DatabaseSchemaVersionService {
     }
 
     private boolean versionTableExists(Connection connection) throws SQLException {
-        boolean sqlite = connection.getMetaData().getDatabaseProductName()
-                .toLowerCase(Locale.ROOT).contains("sqlite");
-        String catalog = sqlite ? null : connection.getCatalog();
-        try (ResultSet tables = connection.getMetaData().getTables(catalog, null, "%",
+        boolean sqlite = isSqlite(connection);
+        if (sqlite) {
+            return findTableName(connection, VERSION_TABLE) != null;
+        }
+        try (ResultSet tables = connection.getMetaData().getTables(connection.getCatalog(), null, "%",
                 new String[]{"TABLE"})) {
             while (tables.next()) {
                 if (VERSION_TABLE.equalsIgnoreCase(tables.getString("TABLE_NAME"))) {
@@ -248,8 +320,26 @@ public class DatabaseSchemaVersionService {
     }
 
     private boolean columnExists(Connection connection, String table, String column) throws SQLException {
+        boolean sqlite = isSqlite(connection);
+        String catalog = sqlite ? null : connection.getCatalog();
+        String actualTable = findTableName(connection, table);
+        if (actualTable == null) {
+            return false;
+        }
+        if (sqlite) {
+            String escapedTable = actualTable.replace("\"", "\"\"");
+            try (Statement statement = connection.createStatement();
+                 ResultSet columns = statement.executeQuery("PRAGMA table_info(\"" + escapedTable + "\")")) {
+                while (columns.next()) {
+                    if (column.equalsIgnoreCase(columns.getString("name"))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
         try (ResultSet columns = connection.getMetaData().getColumns(
-                connection.getCatalog(), null, "%", "%")) {
+                catalog, null, actualTable, "%")) {
             while (columns.next()) {
                 if (table.equalsIgnoreCase(columns.getString("TABLE_NAME"))
                         && column.equalsIgnoreCase(columns.getString("COLUMN_NAME"))) {
@@ -314,6 +404,61 @@ public class DatabaseSchemaVersionService {
                         "bank_categorization_rules", "fk_bank_transactions_categorization_rule");
             }
         }
+    }
+
+    private void applyInvestmentSchema(Connection connection) throws SQLException {
+        boolean sqlite = connection.getMetaData().getDatabaseProductName()
+                .toLowerCase(Locale.ROOT).contains("sqlite");
+        String identity = sqlite ? "id INTEGER PRIMARY KEY AUTOINCREMENT"
+                : "id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY";
+        String dateTime = sqlite ? "DATETIME" : "DATETIME(6)";
+        execute(connection, "CREATE TABLE IF NOT EXISTS investment_institutions ("
+                + identity + ", company_id BIGINT NOT NULL, name VARCHAR(160) NOT NULL, "
+                + "account_number VARCHAR(80) NOT NULL, currency VARCHAR(3) NOT NULL, "
+                + "address VARCHAR(1000) NULL, institution_type VARCHAR(24) NOT NULL, "
+                + "created_at " + dateTime + " NOT NULL, "
+                + "CONSTRAINT uk_investment_institutions_company_account UNIQUE (company_id, account_number), "
+                + "CONSTRAINT fk_investment_institutions_company FOREIGN KEY (company_id) "
+                + "REFERENCES companies (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS investment_snapshots ("
+                + identity + ", company_id BIGINT NOT NULL, institution_id BIGINT NOT NULL, "
+                + "snapshot_date DATE NOT NULL, snapshot_source VARCHAR(12) NOT NULL, "
+                + "source_filename VARCHAR(255) NULL, "
+                + "created_at " + dateTime + " NOT NULL, "
+                + "CONSTRAINT uk_investment_snapshots_institution_date "
+                + "UNIQUE (company_id, institution_id, snapshot_date), "
+                + "CONSTRAINT fk_investment_snapshots_company FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "CONSTRAINT fk_investment_snapshots_institution FOREIGN KEY (institution_id) "
+                + "REFERENCES investment_institutions (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS investment_positions ("
+                + identity + ", snapshot_id BIGINT NOT NULL, symbol VARCHAR(64) NOT NULL, "
+                + "description VARCHAR(255) NOT NULL, quantity DECIMAL(24,8) NOT NULL, "
+                + "average_unit_cost DECIMAL(24,8) NOT NULL, acquisition_value DECIMAL(19,2) NOT NULL, "
+                + "market_price DECIMAL(24,8) NOT NULL, day_change_amount DECIMAL(19,2) NULL, "
+                + "day_change_percent DECIMAL(10,5) NULL, market_value DECIMAL(19,2) NOT NULL, "
+                + "accrued_interest DECIMAL(19,2) NULL, unrealized_gain DECIMAL(19,2) NULL, "
+                + "unrealized_gain_percent DECIMAL(10,5) NULL, borrowing_value DECIMAL(19,2) NULL, "
+                + "CONSTRAINT uk_investment_positions_snapshot_symbol UNIQUE (snapshot_id, symbol), "
+                + "CONSTRAINT fk_investment_positions_snapshot FOREIGN KEY (snapshot_id) "
+                + "REFERENCES investment_snapshots (id) ON DELETE CASCADE)");
+        execute(connection, "CREATE TABLE IF NOT EXISTS investment_transfers ("
+                + identity + ", company_id BIGINT NOT NULL, from_institution_id BIGINT NOT NULL, "
+                + "to_institution_id BIGINT NOT NULL, amount DECIMAL(19,2) NOT NULL, transfer_date DATE NOT NULL, "
+                + "symbol VARCHAR(64) NULL, quantity DECIMAL(24,8) NULL, notes VARCHAR(1000) NULL, "
+                + "created_at " + dateTime + " NOT NULL, "
+                + "CONSTRAINT fk_investment_transfers_company FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "CONSTRAINT fk_investment_transfers_from FOREIGN KEY (from_institution_id) "
+                + "REFERENCES investment_institutions (id), "
+                + "CONSTRAINT fk_investment_transfers_to FOREIGN KEY (to_institution_id) "
+                + "REFERENCES investment_institutions (id))");
+        createIndexIfMissing(connection, "idx_investment_institutions_company",
+                "investment_institutions", "company_id");
+        createIndexIfMissing(connection, "idx_investment_snapshots_company_date",
+                "investment_snapshots", "company_id, snapshot_date");
+        createIndexIfMissing(connection, "idx_investment_positions_snapshot",
+                "investment_positions", "snapshot_id");
+        createIndexIfMissing(connection, "idx_investment_transfers_company_date",
+                "investment_transfers", "company_id, transfer_date");
     }
 
     private void applyCompanyLogosAndDocumentCorrections(Connection connection) throws SQLException {
@@ -474,7 +619,204 @@ public class DatabaseSchemaVersionService {
                 "credit_note_allocations", "company_id, allocation_date");
     }
 
+    private void applyCustomerProfileFields(Connection connection) throws SQLException {
+        if (!tableExists(connection, "customers")) {
+            throw new SQLException("Cannot add customer profile columns because the customers table is missing.");
+        }
+        addColumnIfMissing(connection, "customers", "qst_number", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "company_name", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "title", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "first_name", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "middle_initial", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "last_name", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "job_title", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "main_phone", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "work_phone", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "mobile_phone", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "fax", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "website", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "secondary_email", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "cc_email", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "ship_to_address", "VARCHAR(1000) NULL");
+        addColumnIfMissing(connection, "customers", "account_number", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "payment_terms", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "billing_rate_level", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "print_on_cheque_as", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "credit_limit", "DECIMAL(19, 2) NULL");
+        addColumnIfMissing(connection, "customers", "tax_return_type", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "tax_reporting_period", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "tax_period_ending", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "tax_label", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "sales_tax_registration_number", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "customers", "sales_tax_account_id", "BIGINT NULL");
+        addColumnIfMissing(connection, "customers", "purchase_tax_account_id", "BIGINT NULL");
+        addColumnIfMissing(connection, "customers", "track_sales_tax_separately",
+                "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "customers", "track_purchase_tax_separately",
+                "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "customers", "tax_on_other_taxes", "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "customers", "tax_included_on_sales", "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "customers", "notes", "VARCHAR(2000) NULL");
+        addColumnIfMissing(connection, "customers", "inactive", "BOOLEAN NOT NULL DEFAULT FALSE");
+    }
+
+    private void applyPaymentVendorAndDateFixes(Connection connection) throws SQLException {
+        if (!tableExists(connection, "payments")) {
+            throw new SQLException("Cannot add payment account columns because the payments table is missing.");
+        }
+        if (!tableExists(connection, "vendors")) {
+            throw new SQLException("Cannot add vendor profile columns because the vendors table is missing.");
+        }
+
+        boolean sqlite = connection.getMetaData().getDatabaseProductName()
+                .toLowerCase(Locale.ROOT).contains("sqlite");
+        String accountReferenceType = sqlite
+                ? "BIGINT NULL REFERENCES chart_of_accounts (id)"
+                : "BIGINT NULL";
+        addColumnIfMissing(connection, "payments", "ar_account_id", accountReferenceType);
+        createIndexIfMissing(connection, "idx_payments_ar_account", "payments", "ar_account_id");
+
+        addColumnIfMissing(connection, "vendors", "company_name", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "title", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "first_name", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "middle_initial", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "last_name", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "job_title", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "main_phone", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "work_phone", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "mobile_phone", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "fax", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "website", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "secondary_email", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "cc_email", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "ship_from_address", "VARCHAR(1000) NULL");
+        addColumnIfMissing(connection, "vendors", "account_number", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "payment_terms", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "billing_rate_level", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "print_on_cheque_as", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "credit_limit", "DECIMAL(19, 2) NULL");
+        addColumnIfMissing(connection, "vendors", "tax_agency", "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "vendors", "tax_return_type", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "tax_reporting_period", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "tax_period_ending", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "tax_label", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "sales_tax_registration_number", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "sales_tax_account_id", accountReferenceType);
+        addColumnIfMissing(connection, "vendors", "purchase_tax_account_id", accountReferenceType);
+        addColumnIfMissing(connection, "vendors", "track_sales_tax_separately",
+                "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "vendors", "track_purchase_tax_separately",
+                "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "vendors", "tax_on_other_taxes", "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "vendors", "tax_included_on_expenses", "BOOLEAN NOT NULL DEFAULT FALSE");
+        addColumnIfMissing(connection, "vendors", "default_expense_account1_id", accountReferenceType);
+        addColumnIfMissing(connection, "vendors", "default_expense_account2_id", accountReferenceType);
+        addColumnIfMissing(connection, "vendors", "default_expense_account3_id", accountReferenceType);
+        addColumnIfMissing(connection, "vendors", "vendor_type", "VARCHAR(255) NULL");
+        addColumnIfMissing(connection, "vendors", "custom_fields", "VARCHAR(2000) NULL");
+        addColumnIfMissing(connection, "vendors", "inactive", "BOOLEAN NOT NULL DEFAULT FALSE");
+
+        if (!sqlite) {
+            ensureForeignKey(connection, "payments", "ar_account_id", "chart_of_accounts",
+                    "fk_payments_ar_account");
+            ensureForeignKey(connection, "vendors", "sales_tax_account_id", "chart_of_accounts",
+                    "fk_vendors_sales_tax_account");
+            ensureForeignKey(connection, "vendors", "purchase_tax_account_id", "chart_of_accounts",
+                    "fk_vendors_purchase_tax_account");
+            ensureForeignKey(connection, "vendors", "default_expense_account1_id", "chart_of_accounts",
+                    "fk_vendors_default_expense_account1");
+            ensureForeignKey(connection, "vendors", "default_expense_account2_id", "chart_of_accounts",
+                    "fk_vendors_default_expense_account2");
+            ensureForeignKey(connection, "vendors", "default_expense_account3_id", "chart_of_accounts",
+                    "fk_vendors_default_expense_account3");
+        } else {
+            createIndexIfMissing(connection, "idx_vendors_sales_tax_account",
+                    "vendors", "sales_tax_account_id");
+            createIndexIfMissing(connection, "idx_vendors_purchase_tax_account",
+                    "vendors", "purchase_tax_account_id");
+            createIndexIfMissing(connection, "idx_vendors_default_expense_account1",
+                    "vendors", "default_expense_account1_id");
+            createIndexIfMissing(connection, "idx_vendors_default_expense_account2",
+                    "vendors", "default_expense_account2_id");
+            createIndexIfMissing(connection, "idx_vendors_default_expense_account3",
+                    "vendors", "default_expense_account3_id");
+        }
+
+        if (sqlite) normalizeLegacySqliteDates(connection);
+    }
+
+    private void normalizeLegacySqliteDates(Connection connection) throws SQLException {
+        if (!isSqlite(connection)) {
+            return;
+        }
+        for (SqliteDateColumn dateColumn : SQLITE_DATE_COLUMNS) {
+            normalizeSqliteDateColumn(connection, dateColumn.table(), dateColumn.column());
+        }
+    }
+
+    private void convertLegacySqliteDateStorage(Connection connection) throws SQLException {
+        if (!isSqlite(connection)) {
+            return;
+        }
+        for (SqliteDateColumn dateColumn : SQLITE_DATE_COLUMNS) {
+            convertSqliteDateColumnToJdbcStorage(connection, dateColumn.table(), dateColumn.column());
+        }
+    }
+
+    private boolean isSqlite(Connection connection) throws SQLException {
+        return connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT).contains("sqlite");
+    }
+
+    private void normalizeSqliteDateColumn(Connection connection, String table, String column)
+            throws SQLException {
+        if (!tableExists(connection, table) || !columnExists(connection, table, column)) {
+            return;
+        }
+        execute(connection, "UPDATE " + table + " SET " + column
+                + " = substr(" + column + ", 1, 10) || ' 00:00:00.000' "
+                + "WHERE typeof(" + column + ") = 'text' "
+                + "AND substr(" + column + ", 5, 1) = '-' "
+                + "AND substr(" + column + ", 8, 1) = '-' "
+                + "AND (length(trim(" + column + ")) = 10 OR substr(" + column + ", 11, 1) = 'T')");
+    }
+
+    private void convertSqliteDateColumnToJdbcStorage(Connection connection, String table, String column)
+            throws SQLException {
+        if (!tableExists(connection, table) || !columnExists(connection, table, column)) {
+            return;
+        }
+
+        List<SqliteDateValue> values = new ArrayList<>();
+        String selectSql = "SELECT rowid, " + column + " FROM " + table
+                + " WHERE typeof(" + column + ") = 'text'";
+        try (Statement statement = connection.createStatement();
+             ResultSet rows = statement.executeQuery(selectSql)) {
+            while (rows.next()) {
+                String text = rows.getString(2).trim();
+                try {
+                    values.add(new SqliteDateValue(rows.getLong(1),
+                            LocalDate.parse(text.substring(0, 10))));
+                } catch (RuntimeException exception) {
+                    throw new SQLException("Invalid SQLite DATE value in " + table + "." + column, exception);
+                }
+            }
+        }
+
+        String updateSql = "UPDATE " + table + " SET " + column + " = ? WHERE rowid = ?";
+        try (PreparedStatement update = connection.prepareStatement(updateSql)) {
+            for (SqliteDateValue value : values) {
+                update.setDate(1, Date.valueOf(value.date()));
+                update.setLong(2, value.rowId());
+                update.addBatch();
+            }
+            update.executeBatch();
+        }
+    }
+
     private boolean tableExists(Connection connection, String table) throws SQLException {
+        if (isSqlite(connection)) {
+            return findTableName(connection, table) != null;
+        }
         try (ResultSet tables = connection.getMetaData().getTables(connection.getCatalog(), null, "%",
                 new String[]{"TABLE"})) {
             while (tables.next()) {
@@ -530,6 +872,15 @@ public class DatabaseSchemaVersionService {
     }
 
     private String findTableName(Connection connection, String table) throws SQLException {
+        if (isSqlite(connection)) {
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE")) {
+                statement.setString(1, table);
+                try (ResultSet tables = statement.executeQuery()) {
+                    return tables.next() ? tables.getString("name") : null;
+                }
+            }
+        }
         try (ResultSet tables = connection.getMetaData().getTables(connection.getCatalog(), null, "%",
                 new String[]{"TABLE"})) {
             while (tables.next()) {
@@ -543,6 +894,19 @@ public class DatabaseSchemaVersionService {
     }
 
     private boolean hasShortIdIndex(Connection connection) throws SQLException {
+        if (isSqlite(connection)) {
+            String escapedTable = "app_users";
+            try (Statement statement = connection.createStatement();
+                 ResultSet indexes = statement.executeQuery("PRAGMA index_list(\"" + escapedTable + "\")")) {
+                while (indexes.next()) {
+                    if ("uk_app_users_short_id".equalsIgnoreCase(indexes.getString("name"))
+                            && indexes.getInt("unique") == 1) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
         var metadata = connection.getMetaData();
         try (ResultSet tables = metadata.getTables(connection.getCatalog(), null, "%", new String[]{"TABLE"})) {
             while (tables.next()) {
@@ -650,5 +1014,11 @@ public class DatabaseSchemaVersionService {
         public boolean requiresBackup() {
             return pendingMigrations.stream().anyMatch(SchemaMigration::requiresBackup);
         }
+    }
+
+    private record SqliteDateColumn(String table, String column) {
+    }
+
+    private record SqliteDateValue(long rowId, LocalDate date) {
     }
 }

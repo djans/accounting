@@ -1,5 +1,6 @@
 package com.cogitosum.web;
 
+import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.GeneralJournal;
 import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.Customer;
@@ -101,30 +102,18 @@ class JournalWebControllerTest {
     }
 
     @Test
-    void listsAllJournalStatusesWhenNoFilterIsSelected() {
+    void exposesJournalAndReconciliationStatusesForClientSideFiltering() {
         when(journalService.getAllJournals()).thenReturn(List.of());
         ExtendedModelMap model = new ExtendedModelMap();
 
-        String view = controller.list(null, model);
+        String view = controller.list(model);
 
         assertEquals("journals/list", view);
         assertEquals(JournalStatus.values().length, ((JournalStatus[]) model.get("journalStatuses")).length);
-        assertNull(model.get("selectedStatus"));
+        assertEquals(List.of("cleared", "notCleared", "partiallyCleared"),
+                model.get("reconciliationStatusFilters"));
         org.junit.jupiter.api.Assertions.assertNotNull(model.get("dateFilterPeriods"));
         verify(journalService).getAllJournals();
-        verify(journalService, never()).getJournalsByStatus(any());
-    }
-
-    @Test
-    void filtersJournalsBySelectedStatus() {
-        ExtendedModelMap model = new ExtendedModelMap();
-
-        String view = controller.list(JournalStatus.REVERSED, model);
-
-        assertEquals("journals/list", view);
-        assertEquals(JournalStatus.REVERSED, model.get("selectedStatus"));
-        verify(journalService).getJournalsByStatus(JournalStatus.REVERSED);
-        verify(journalService, never()).getAllJournals();
     }
 
     @Test
@@ -140,10 +129,97 @@ class JournalWebControllerTest {
         when(journalService.getAllJournals()).thenReturn(List.of(journal));
         ExtendedModelMap model = new ExtendedModelMap();
 
-        controller.list(null, model);
+        controller.list(model);
 
         assertEquals(new BigDecimal("75.00"),
                 ((java.util.Map<?, ?>) model.get("journalAmounts")).get(41L));
+    }
+
+    @Test
+    void journalListIncludesClearedStatusForReconciledBankJournals() {
+        GeneralJournal journal = journal("Bank deposit");
+        journal.setId(42L);
+        journal.setStatus(JournalStatus.POSTED);
+        ChartOfAccount bank = new ChartOfAccount();
+        bank.setCategory(AccountCategory.BANK);
+        JournalEntry bankLine = new JournalEntry();
+        bankLine.setAccount(bank);
+        bankLine.setCleared(true);
+        journal.getEntries().add(bankLine);
+        when(journalService.getAllJournals()).thenReturn(List.of(journal));
+
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        controller.list(model);
+
+        assertEquals("cleared",
+                ((java.util.Map<?, ?>) model.get("journalReconciliationStatuses")).get(42L));
+    }
+
+    @Test
+    void postedBankJournalCanBeUsedAsCategorizationRuleExample() {
+        GeneralJournal journal = journal("Monthly bank charge");
+        journal.setId(52L);
+        journal.setStatus(JournalStatus.POSTED);
+
+        ChartOfAccount bank = new ChartOfAccount();
+        bank.setCategory(AccountCategory.BANK);
+        ChartOfAccount expense = new ChartOfAccount();
+        expense.setCategory(AccountCategory.EXPENSE);
+        expense.setActive(true);
+        JournalEntry bankLine = new JournalEntry();
+        bankLine.setAccount(bank);
+        JournalEntry expenseLine = new JournalEntry();
+        expenseLine.setAccount(expense);
+        journal.getEntries().addAll(List.of(bankLine, expenseLine));
+        when(journalService.getJournalById(52L)).thenReturn(Optional.of(journal));
+
+        ExtendedModelMap model = new ExtendedModelMap();
+        String view = controller.detail(52L, model, new RedirectAttributesModelMap());
+
+        assertEquals("journals/detail", view);
+        assertEquals(true, model.get("bankCategorizationExampleAvailable"));
+        assertEquals("notCleared", model.get("journalReconciliationStatus"));
+    }
+
+    @Test
+    void journalDetailSummarizesAllClearedBankLinesAtDocumentLevel() {
+        GeneralJournal journal = journal("Bank deposit");
+        journal.setStatus(JournalStatus.POSTED);
+        ChartOfAccount bank = new ChartOfAccount();
+        bank.setCategory(AccountCategory.BANK);
+        JournalEntry bankLine = new JournalEntry();
+        bankLine.setAccount(bank);
+        bankLine.setCleared(true);
+        journal.getEntries().add(bankLine);
+        when(journalService.getJournalById(53L)).thenReturn(Optional.of(journal));
+
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        controller.detail(53L, model, new RedirectAttributesModelMap());
+
+        assertEquals("cleared", model.get("journalReconciliationStatus"));
+    }
+
+    @Test
+    void journalDetailMarksPartiallyClearedBankLinesAtDocumentLevel() {
+        GeneralJournal journal = journal("Bank deposit");
+        journal.setStatus(JournalStatus.POSTED);
+        ChartOfAccount bank = new ChartOfAccount();
+        bank.setCategory(AccountCategory.BANK);
+        JournalEntry clearedLine = new JournalEntry();
+        clearedLine.setAccount(bank);
+        clearedLine.setCleared(true);
+        JournalEntry unclearedLine = new JournalEntry();
+        unclearedLine.setAccount(bank);
+        journal.getEntries().addAll(List.of(clearedLine, unclearedLine));
+        when(journalService.getJournalById(54L)).thenReturn(Optional.of(journal));
+
+        ExtendedModelMap model = new ExtendedModelMap();
+
+        controller.detail(54L, model, new RedirectAttributesModelMap());
+
+        assertEquals("partiallyCleared", model.get("journalReconciliationStatus"));
     }
 
     @Test

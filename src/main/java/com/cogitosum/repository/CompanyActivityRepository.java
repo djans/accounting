@@ -23,12 +23,15 @@ public interface CompanyActivityRepository {
             long taxFilingPeriods,
             long fiscalYears,
             long importedBankTransactions,
-            long reconciliationSessions) {
+            long reconciliationSessions,
+            long investmentSnapshots,
+            long investmentTransfers) {
 
         public long total() {
             return invoices + creditNotes + customerPayments + bills + vendorPayments + cheques
                     + creditCardCharges + transfers + journals + taxFilingPeriods + fiscalYears
-                    + importedBankTransactions + reconciliationSessions;
+                    + importedBankTransactions + reconciliationSessions + investmentSnapshots
+                    + investmentTransfers;
         }
     }
 

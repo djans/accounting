@@ -4,9 +4,7 @@ import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.AccountType;
 import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.Company;
-import com.cogitosum.entity.GeneralLedger;
 import com.cogitosum.entity.TaxItem;
-import com.cogitosum.repository.GeneralLedgerRepository;
 import com.cogitosum.repository.TaxItemRepository;
 import org.junit.jupiter.api.Test;
 
@@ -25,7 +23,7 @@ class DashboardFinancialMetricsServiceTest {
     @Test
     void calculatesCompanyMetricsAndUsesFiscalYearToDateForIncome() {
         CurrentCompanyContext companyContext = mock(CurrentCompanyContext.class);
-        GeneralLedgerRepository ledgerRepository = mock(GeneralLedgerRepository.class);
+        ChartOfAccountService chartOfAccountService = mock(ChartOfAccountService.class);
         TaxItemRepository taxItemRepository = mock(TaxItemRepository.class);
         AccountingReportService reportService = mock(AccountingReportService.class);
         Company company = new Company();
@@ -39,12 +37,17 @@ class DashboardFinancialMetricsServiceTest {
                         "netIncome", new BigDecimal("3500.00"))));
 
         ChartOfAccount bank = account(1L, AccountCategory.BANK);
+        bank.setOpeningBalance(new BigDecimal("35751.26"));
         ChartOfAccount receivable = account(2L, AccountCategory.ACCOUNTS_RECEIVABLE);
         ChartOfAccount payable = account(3L, AccountCategory.ACCOUNTS_PAYABLE);
         ChartOfAccount taxPayable = account(4L, AccountCategory.OTHER_CURRENT_LIABILITY);
-        when(ledgerRepository.findAllByCompanyIdOrderByAccountAccountNumberAsc(7L))
-                .thenReturn(List.of(ledger(bank, "500.00"), ledger(receivable, "800.00"),
-                        ledger(payable, "225.00"), ledger(taxPayable, "75.00")));
+        List<ChartOfAccount> accounts = List.of(bank, receivable, payable, taxPayable);
+        when(chartOfAccountService.getAllAccounts()).thenReturn(accounts);
+        when(chartOfAccountService.getBalancesAsOf(accounts, asOf)).thenReturn(Map.of(
+                1L, new BigDecimal("39662.92"),
+                2L, new BigDecimal("800.00"),
+                3L, new BigDecimal("225.00"),
+                4L, new BigDecimal("75.00")));
         TaxItem salesTax = new TaxItem();
         salesTax.setPayableAccount(taxPayable);
         TaxItem anotherTaxItemSameAccount = new TaxItem();
@@ -53,17 +56,18 @@ class DashboardFinancialMetricsServiceTest {
                 .thenReturn(List.of(salesTax, anotherTaxItemSameAccount));
 
         DashboardFinancialMetricsService.Metrics metrics =
-                new DashboardFinancialMetricsService(companyContext, ledgerRepository, taxItemRepository,
+                new DashboardFinancialMetricsService(companyContext, chartOfAccountService, taxItemRepository,
                         reportService).getMetrics(asOf);
 
         assertEquals(new BigDecimal("12000.00"), metrics.revenue());
         assertEquals(new BigDecimal("3500.00"), metrics.netProfit());
-        assertEquals(new BigDecimal("500.00"), metrics.cash());
+        assertEquals(new BigDecimal("39662.92"), metrics.cash());
         assertEquals(new BigDecimal("75.00"), metrics.taxesPayable());
         assertEquals(new BigDecimal("800.00"), metrics.accountsReceivable());
         assertEquals(new BigDecimal("225.00"), metrics.accountsPayable());
         assertEquals(LocalDate.of(2026, 7, 1), metrics.periodStart());
         verify(reportService).getFinancialReports(LocalDate.of(2026, 7, 1), asOf, asOf);
+        verify(chartOfAccountService).getBalancesAsOf(accounts, asOf);
     }
 
     private ChartOfAccount account(Long id, AccountCategory category) {
@@ -74,12 +78,5 @@ class DashboardFinancialMetricsServiceTest {
                 ? AccountType.ASSET : AccountType.LIABILITY);
         account.setCategory(category);
         return account;
-    }
-
-    private GeneralLedger ledger(ChartOfAccount account, String balance) {
-        GeneralLedger ledger = new GeneralLedger();
-        ledger.setAccount(account);
-        ledger.setBalance(new BigDecimal(balance));
-        return ledger;
     }
 }

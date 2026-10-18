@@ -81,7 +81,8 @@ public class CompanyActivityResetWebController {
                 new Object[]{counts.invoices(), counts.customerPayments(), counts.bills(),
                         counts.vendorPayments(), counts.cheques(), counts.creditCardCharges(),
                         counts.transfers(), counts.journals(), counts.taxFilingPeriods(), counts.fiscalYears(),
-                        counts.importedBankTransactions(), counts.reconciliationSessions()},
+                        counts.importedBankTransactions(), counts.reconciliationSessions(),
+                        counts.investmentSnapshots(), counts.investmentTransfers()},
                 LocaleContextHolder.getLocale()));
         return "redirect:/admin/reset";
     }

@@ -77,9 +77,10 @@ Browser / API client
 
 ## Database selection and startup
 
-`Main` checks for the local database configuration at
-`${user.home}/.accounting/database.properties` by default; the location can be
-overridden with `APP_DATABASE_CONFIG_PATH`. If the file is absent, `Main`
+`Main` checks for the database configuration at
+`c:/accounting/database/database.properties` by default, matching the Spring
+configuration import; the location can be overridden with
+`APP_DATABASE_CONFIG_PATH`. If the file is absent, `Main`
 starts the database setup web application without initializing the accounting
 application or requiring a database connection.
 
@@ -96,7 +97,8 @@ The setup page supports:
 - **SQLite**: a filesystem path. The setup creates the file if needed and refuses to configure a database that already contains user-defined database objects.
 
 The settings are written outside the repository and imported by Spring Boot on
-the next application start. `APP_DATABASE_CONFIG_PATH` can point to a mounted
+the next application start. `APP_DATABASE_CONFIG_PATH` overrides the same path
+for both the configuration store and Spring Boot, and can point to a mounted
 configuration file in container deployments. The setup server binds to
 `127.0.0.1` by default. Remote setup requires both `APP_SETUP_BIND_ADDRESS` and
 a strong `APP_SETUP_TOKEN`; Docker deployments must persist `/root/.accounting`
@@ -114,7 +116,7 @@ Hibernate does not create or update the application schema (`spring.jpa.hibernat
 
 These files initialize new databases and are used by a full schema reset; their SQL is not interchangeable. Schema-version migrations for populated databases are registered in `DatabaseSchemaVersionService` and stored under `src/main/resources/db/migration/`. The administrator reviews and applies pending migrations through `/database/schema`. The Administration **Reset** page offers an independent current-company activity reset and a destructive full-database restart that recreates the active engine's schema. After a full restart, the administrator must restart the application and sign in again before optionally importing a supported initial-data package from the same Reset workflow. That import is not a backup/restore and only applies to an empty accounting dataset.
 
-An administrator can copy the complete database between MySQL and SQLite in either direction through `/admin/database/migrate`. The source is the active connection; the destination requires its engine-specific settings. The destination schema is recreated and its data is replaced, then the runtime database configuration is saved for the next start. This operation requires a backup and a maintenance window; the application must be restarted immediately after migration.
+An administrator can copy application-schema data between MySQL and SQLite in either direction through `/admin/database/migrate`. The source is the active connection; the destination requires its engine-specific settings. The destination schema is recreated and its data is replaced. Source tables and columns absent from the target application schema are skipped and listed in the completion notice; their data is not copied. The runtime database configuration is saved for the next start. This operation requires a backup and a maintenance window; the application must be restarted immediately after migration.
 When MySQL is the active source, the administrator migration page displays its current JDBC URL, username, and masked password to help retain the connection details for a future return to MySQL.
 
 When a change affects entities, columns, relationships, constraints, or indexes, update **both** engine schema files, add a versioned migration for existing databases, and update the related tests and any dialect-specific adapter. Follow [docs/SCHEMA_VERSIONING.md](docs/SCHEMA_VERSIONING.md) for the release procedure. Adding another database engine also requires its driver, dialect, schema, configuration path, and validation coverage.

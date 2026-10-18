@@ -44,6 +44,16 @@
     document.querySelectorAll('[data-list-filter]').forEach(filter => {
         const preset = filter.querySelector('[data-date-preset]');
         const customRange = filter.querySelector('[data-custom-date-range]');
+        const statusFilter = filter.querySelector('[data-status-filter]');
+        const statusFilterOptions = statusFilter
+            ? Array.from(statusFilter.querySelectorAll('[data-status-filter-option]'))
+            : [];
+        const selectAllStatuses = statusFilter
+            ? statusFilter.querySelector('[data-status-select-all]')
+            : null;
+        const selectNoStatuses = statusFilter
+            ? statusFilter.querySelector('[data-status-select-none]')
+            : null;
         const customerFilterId = filter.dataset.customerFilterId;
         const customerFilter = customerFilterId
             ? document.getElementById(customerFilterId)
@@ -66,6 +76,9 @@
             const searchText = textFilter
                 ? textFilter.value.trim().toLocaleLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
                 : '';
+            const selectedStatuses = statusFilterOptions
+                .filter(option => option.checked)
+                .map(option => option.value);
             let visibleRows = 0;
 
             if (rangeError) {
@@ -89,7 +102,11 @@
                     .normalize('NFD')
                     .replace(/[\u0300-\u036f]/g, '')
                     .includes(searchText);
-                const visible = matchesDate && matchesCustomer && matchesVendor && matchesText;
+                const rowStatuses = [row.dataset.listStatus, row.dataset.listReconciliationStatus]
+                    .filter(Boolean);
+                const matchesStatus = !statusFilter
+                    || selectedStatuses.some(status => rowStatuses.includes(status));
+                const visible = matchesDate && matchesCustomer && matchesVendor && matchesText && matchesStatus;
                 row.hidden = !visible;
                 if (visible) {
                     visibleRows++;
@@ -105,13 +122,52 @@
         }
 
         function updateControls() {
-            customRange.hidden = preset.value !== 'custom';
+            const showCustomRange = preset.value === 'custom';
+            customRange.hidden = !showCustomRange;
+            customRange.classList.toggle('d-flex', showCustomRange);
+            syncStatusSelectionControls();
             applyFilters();
+        }
+
+        function syncStatusSelectionControls() {
+            if (!statusFilter) {
+                return;
+            }
+            const selectedCount = statusFilterOptions.filter(option => option.checked).length;
+            if (selectAllStatuses) {
+                selectAllStatuses.checked = statusFilterOptions.length > 0
+                    && selectedCount === statusFilterOptions.length;
+            }
+            if (selectNoStatuses) {
+                selectNoStatuses.checked = selectedCount === 0;
+            }
         }
 
         preset.addEventListener('change', updateControls);
         filter.querySelectorAll('[data-date-from], [data-date-to]')
             .forEach(input => input.addEventListener('change', applyFilters));
+        statusFilterOptions.forEach(option => option.addEventListener('change', () => {
+            syncStatusSelectionControls();
+            applyFilters();
+        }));
+        if (selectAllStatuses) {
+            selectAllStatuses.addEventListener('change', () => {
+                if (selectAllStatuses.checked) {
+                    statusFilterOptions.forEach(option => { option.checked = true; });
+                }
+                syncStatusSelectionControls();
+                applyFilters();
+            });
+        }
+        if (selectNoStatuses) {
+            selectNoStatuses.addEventListener('change', () => {
+                if (selectNoStatuses.checked) {
+                    statusFilterOptions.forEach(option => { option.checked = false; });
+                }
+                syncStatusSelectionControls();
+                applyFilters();
+            });
+        }
         if (customerFilter) {
             customerFilter.addEventListener('change', applyFilters);
         }

@@ -51,8 +51,10 @@ cancellation reasons and timestamps, tax
 setup, payment transactions and other cash activity,
 credit notes and their line items,
 account category/hierarchy/opening-balance metadata, extended customer/vendor
-profiles, `bills.tax_regime`, and customer/vendor/tax references on journal
-lines. Invoice `tax_regime` is included. The generated general-ledger balances
+profiles, `bills.tax_regime`, investment institutions, investment positions,
+valuation snapshots and transfers, and customer/vendor/tax references on journal
+lines. Investment records must be recreated or imported separately after the
+initial-data package. Invoice `tax_regime` is included. The generated general-ledger balances
 come from imported `POSTED` and `REVERSED` journal lines, so represent opening
 account balances in journal entries.
 Version 1 rejects invoices with the `CREDITED` status because the matching

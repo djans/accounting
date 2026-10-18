@@ -13,8 +13,10 @@
                     <h3 class="portal-card-title mb-0" th:text="#{reconcile.reports.title}">
                         Reconciliation Reports
                     </h3>
-                    <a th:href="@{/reconcile}" class="btn-portal btn-ghost" th:text="#{btn.back}">
-                        Back
+                    <a th:href="@{/reconcile}" class="btn-portal btn-icon-action btn-icon-edit"
+                       data-bs-toggle="tooltip" data-bs-placement="top"
+                       th:title="#{btn.back}" th:attr="aria-label=#{btn.back}">
+                        <i class="bi bi-arrow-left" aria-hidden="true"></i>
                     </a>
                 </div>
                 <div th:if="${not #lists.isEmpty(sessions)}" class="mb-3">
@@ -49,12 +51,14 @@
                             <td class="num" th:text="${#numbers.formatCurrency(reconciliation.openingBalance)}">$0.00</td>
                             <td class="num" th:text="${#numbers.formatCurrency(reconciliation.transactionTotal)}">$0.00</td>
                             <td class="num" th:text="${#numbers.formatCurrency(reconciliation.endingBalance)}">$0.00</td>
-                            <td th:text="${#temporals.format(reconciliation.completedAt, 'yyyy-MM-dd HH:mm')}">2026-09-30 12:00</td>
+                            <td th:text="${#temporals.format(reconciliation.completedAt, 'yyyy-MM-dd')}">2026-09-30</td>
                             <td>
                                 <a th:href="@{/reconcile/sessions/{id}/report.pdf(id=${reconciliation.id})}"
-                                   class="btn-portal btn-sm">
-                                    <i class="bi bi-download"></i>
-                                    <span th:text="#{reconcile.reports.download}">Download PDF</span>
+                                   class="btn-portal btn-icon-action btn-icon-edit"
+                                   data-bs-toggle="tooltip" data-bs-placement="top"
+                                   th:title="#{reconcile.reports.download}"
+                                   th:attr="aria-label=#{reconcile.reports.download}">
+                                    <i class="bi bi-download" aria-hidden="true"></i>
                                 </a>
                             </td>
                         </tr>
@@ -70,5 +74,12 @@
     </main>
 </div>
 <script th:src="@{/js/table-search.js}" defer></script>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+</script>
 </body>
 </html>

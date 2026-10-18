@@ -3,11 +3,9 @@ package com.cogitosum.web;
 import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.AccountType;
 import com.cogitosum.entity.ChartOfAccount;
-import com.cogitosum.entity.GeneralLedger;
 import com.cogitosum.entity.JournalStatus;
 import com.cogitosum.service.AccountingReportService;
 import com.cogitosum.service.ChartOfAccountService;
-import com.cogitosum.service.GeneralLedgerService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -24,7 +22,6 @@ import java.util.Optional;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -42,13 +39,10 @@ public class ChartOfAccountWebControllerTest {
     @MockitoBean
     private AccountingReportService accountingReportService;
 
-    @MockitoBean
-    private GeneralLedgerService generalLedgerService;
-
     @Test
     public void list_ReturnsView() throws Exception {
         when(chartOfAccountService.getAllAccounts()).thenReturn(new ArrayList<>());
-        when(generalLedgerService.getAllLedgerAccounts()).thenReturn(List.of());
+        when(chartOfAccountService.getBalancesAsOf(any(), any(LocalDate.class))).thenReturn(Map.of());
         mockMvc.perform(get("/accounts"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("accounts/list"))
@@ -61,11 +55,9 @@ public class ChartOfAccountWebControllerTest {
         account.setId(1L);
         account.setAccountType(AccountType.ASSET);
         account.setOpeningBalance(new BigDecimal("125.00"));
-        GeneralLedger ledger = new GeneralLedger();
-        ledger.setAccount(account);
-        ledger.setBalance(new BigDecimal("50.00"));
         when(chartOfAccountService.getAllAccounts()).thenReturn(List.of(account));
-        when(generalLedgerService.getAllLedgerAccounts()).thenReturn(List.of(ledger));
+        when(chartOfAccountService.getBalancesAsOf(any(), any(LocalDate.class)))
+                .thenReturn(Map.of(1L, new BigDecimal("175.00")));
 
         mockMvc.perform(get("/accounts"))
                 .andExpect(status().isOk())
@@ -110,10 +102,8 @@ public class ChartOfAccountWebControllerTest {
         account.setAccountType(AccountType.ASSET);
         account.setOpeningBalance(new BigDecimal("125.00"));
         when(chartOfAccountService.getAccountById(1L)).thenReturn(Optional.of(account));
-        GeneralLedger ledger = new GeneralLedger();
-        ledger.setAccount(account);
-        ledger.setBalance(new BigDecimal("50.00"));
-        when(generalLedgerService.getLedgerByAccountId(1L)).thenReturn(Optional.of(ledger));
+        when(chartOfAccountService.getBalancesAsOf(any(), any(LocalDate.class)))
+                .thenReturn(Map.of(1L, new BigDecimal("175.00")));
 
         Map<String, Object> entry = new HashMap<>();
         entry.put("date", LocalDate.of(2026, 1, 15));
@@ -123,7 +113,7 @@ public class ChartOfAccountWebControllerTest {
         entry.put("debit", new BigDecimal("50.00"));
         entry.put("credit", BigDecimal.ZERO);
         entry.put("journalId", 8L);
-        when(accountingReportService.getAccountTransactions(1L)).thenReturn(List.of(entry));
+        when(accountingReportService.getAccountTransactions(1L, null, null)).thenReturn(List.of(entry));
 
         mockMvc.perform(get("/accounts/1"))
                 .andExpect(status().isOk())

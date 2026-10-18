@@ -3,20 +3,18 @@ package com.cogitosum.web;
 import com.cogitosum.entity.AccountType;
 import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.ChartOfAccount;
-import com.cogitosum.entity.GeneralLedger;
 import com.cogitosum.service.AccountingReportService;
 import com.cogitosum.service.ChartOfAccountService;
-import com.cogitosum.service.GeneralLedgerService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.math.BigDecimal;
-import java.util.HashMap;
+import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 
 @Controller
 @RequestMapping("/accounts")
@@ -28,29 +26,12 @@ public class ChartOfAccountWebController {
     @Autowired
     private AccountingReportService accountingReportService;
 
-    @Autowired
-    private GeneralLedgerService generalLedgerService;
-
     @GetMapping
     public String list(Model model) {
         List<ChartOfAccount> accounts = chartOfAccountService.getAllAccounts();
-        Map<Long, GeneralLedger> ledgersByAccountId = new HashMap<>();
-        for (GeneralLedger ledger : generalLedgerService.getAllLedgerAccounts()) {
-            ledgersByAccountId.put(ledger.getAccount().getId(), ledger);
-        }
-        Map<Long, BigDecimal> endingBalances = new HashMap<>();
-        for (ChartOfAccount account : accounts) {
-            BigDecimal openingBalance = account.getOpeningBalance() == null
-                    ? BigDecimal.ZERO
-                    : account.getOpeningBalance();
-            GeneralLedger ledger = ledgersByAccountId.get(account.getId());
-            BigDecimal postedBalance = ledger == null || ledger.getBalance() == null
-                    ? BigDecimal.ZERO
-                    : ledger.getBalance();
-            endingBalances.put(account.getId(), openingBalance.add(postedBalance));
-        }
         model.addAttribute("accounts", accounts);
-        model.addAttribute("accountEndingBalances", endingBalances);
+        model.addAttribute("accountEndingBalances",
+                chartOfAccountService.getBalancesAsOf(accounts, LocalDate.now()));
         model.addAttribute("accountTypes", AccountType.values());
         return "accounts/list";
     }
@@ -69,18 +50,36 @@ public class ChartOfAccountWebController {
     }
 
     @GetMapping("/{id}")
-    public String detail(@PathVariable Long id, Model model, RedirectAttributes ra) {
+    public String detail(@PathVariable Long id,
+                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+                         @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+                         Model model, RedirectAttributes ra) {
+        if (from != null && to != null && from.isAfter(to)) {
+            LocalDate swap = from;
+            from = to;
+            to = swap;
+        }
+        LocalDate filterFrom = from;
+        LocalDate filterTo = to;
         return chartOfAccountService.getAccountById(id)
                 .map(account -> {
                     model.addAttribute("account", account);
-                    model.addAttribute("journalEntries", accountingReportService.getAccountTransactions(id));
+                    model.addAttribute("journalEntries",
+                            accountingReportService.getAccountTransactions(id, filterFrom, filterTo));
                     BigDecimal openingBalance = account.getOpeningBalance() == null
                             ? BigDecimal.ZERO
                             : account.getOpeningBalance();
-                    BigDecimal postedBalance = generalLedgerService.getLedgerByAccountId(id)
-                            .map(GeneralLedger::getBalance)
-                            .orElse(BigDecimal.ZERO);
-                    model.addAttribute("endingBalance", openingBalance.add(postedBalance));
+                    BigDecimal displayedOpeningBalance = filterFrom == null
+                            ? openingBalance
+                            : chartOfAccountService.getBalancesAsOf(List.of(account), filterFrom.minusDays(1))
+                                    .get(account.getId());
+                    BigDecimal endingBalance = chartOfAccountService.getBalancesAsOf(
+                                    List.of(account), filterTo == null ? LocalDate.now() : filterTo)
+                            .get(account.getId());
+                    model.addAttribute("openingBalance", displayedOpeningBalance);
+                    model.addAttribute("endingBalance", endingBalance);
+                    model.addAttribute("filterFrom", filterFrom);
+                    model.addAttribute("filterTo", filterTo);
                     return "accounts/detail";
                 })
                 .orElseGet(() -> {

@@ -26,7 +26,9 @@ public abstract class JdbcCompanyActivityRepository implements CompanyActivityRe
                 count("tax_filing_periods", companyId),
                 count("fiscal_years", companyId),
                 count("bank_transactions", companyId),
-                count("bank_reconciliation_sessions", companyId));
+                count("bank_reconciliation_sessions", companyId),
+                count("investment_snapshots", companyId),
+                count("investment_transfers", companyId));
     }
 
     @Override
@@ -53,6 +55,12 @@ public abstract class JdbcCompanyActivityRepository implements CompanyActivityRe
         jdbcTemplate.update("DELETE FROM written_cheques WHERE company_id = ?", companyId);
         jdbcTemplate.update("DELETE FROM credit_card_charges WHERE company_id = ?", companyId);
         jdbcTemplate.update("DELETE FROM transfers WHERE company_id = ?", companyId);
+        jdbcTemplate.update("DELETE FROM investment_transfers WHERE company_id = ?", companyId);
+        jdbcTemplate.update("""
+                DELETE FROM investment_positions
+                WHERE snapshot_id IN (SELECT id FROM investment_snapshots WHERE company_id = ?)
+                """, companyId);
+        jdbcTemplate.update("DELETE FROM investment_snapshots WHERE company_id = ?", companyId);
         jdbcTemplate.update("DELETE FROM tax_filing_periods WHERE company_id = ?", companyId);
         jdbcTemplate.update("DELETE FROM fiscal_years WHERE company_id = ?", companyId);
         resetBankReconciliation(companyId);

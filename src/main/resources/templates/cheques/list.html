@@ -109,7 +109,7 @@
                                  th:text="${#messages.msg('cheques.voidReason') + ': ' + p.voidReason}">Reason</div>
                             <div th:if="${p.voidedAt != null}" class="text-muted small">
                                 <span th:text="#{cheques.voidedAt}">Voided on</span>
-                                <span th:text="${p.voidedAt}">2026-01-01T00:00</span>
+                                <span th:text="${#temporals.format(p.voidedAt, 'yyyy-MM-dd')}">2026-01-01</span>
                             </div>
                             <div th:if="${p.reissueOf != null}" class="text-muted small">
                                 <span th:text="#{cheques.reissueOf}">Reissue of</span>

@@ -22,6 +22,13 @@ must belong to the current company and cannot be bank accounts. Suggestions
 are informational only and remain unreviewed until explicitly confirmed in
 the account's imported-transactions list; imports do not post journal entries.
 
+From a posted journal detail with exactly one bank-account line, use **Create a
+bank categorization rule from this journal** to open the rule form with a
+suggested name, match text, and (when there is one active non-bank counterpart)
+target account. Review the suggestions before saving. If the journal has several
+counterpart accounts, select the appropriate target manually; one rule suggests
+only one target account.
+
 Imported statement transactions and ledger journal entries are displayed
 separately. The existing reconciliation workflow continues to select posted
 ledger journal entries; importing a statement alone does not reconcile or

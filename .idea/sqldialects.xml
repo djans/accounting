@@ -3,5 +3,6 @@
   <component name="SqlDialectMappings">
     <file url="file://$PROJECT_DIR$/src/main/java/com/cogitosum/repository/mysql/MysqlCompanyActivityRepository.java" dialect="MySQL" />
     <file url="file://$PROJECT_DIR$/src/main/java/com/cogitosum/repository/sqlite/SqliteCompanyActivityRepository.java" dialect="SQLite" />
+    <file url="file://$PROJECT_DIR$/src/main/resources/db/migration/V1_9_0__credit_note_refunds.sql" dialect="GenericSQL" />
   </component>
 </project>

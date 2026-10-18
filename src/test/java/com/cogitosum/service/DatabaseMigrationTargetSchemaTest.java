@@ -26,6 +26,21 @@ class DatabaseMigrationTargetSchemaTest {
         try (Connection connection = dataSource.getConnection()) {
             assertEquals(0, resetService.recreateSchema(connection));
             assertTrue(versionService.applyPendingMigrations(connection).upToDate());
+            try (var statement = connection.createStatement()) {
+                statement.executeQuery("SELECT qst_number, account_number, credit_limit, "
+                        + "sales_tax_account_id, purchase_tax_account_id, inactive FROM customers");
+                statement.executeQuery("SELECT ar_account_id FROM payments");
+                statement.executeQuery("SELECT company_name, account_number, tax_agency, "
+                        + "sales_tax_account_id, default_expense_account1_id, custom_fields, inactive FROM vendors");
+                statement.executeQuery("SELECT company_id, name, account_number, currency, institution_type "
+                        + "FROM investment_institutions");
+                statement.executeQuery("SELECT institution_id, snapshot_date, snapshot_source "
+                        + "FROM investment_snapshots");
+                statement.executeQuery("SELECT snapshot_id, symbol, quantity, market_value "
+                        + "FROM investment_positions");
+                statement.executeQuery("SELECT from_institution_id, to_institution_id, transfer_date, amount "
+                        + "FROM investment_transfers");
+            }
         }
     }
 

@@ -2,7 +2,7 @@ spring:
   application:
     name: accounting
   config:
-    import: "c:/accounting/database/database.properties"
+    import: "optional:file:${APP_DATABASE_CONFIG_PATH:c:/accounting/database/database.properties}"
   profiles:
     default: local
   sql:

@@ -11,18 +11,33 @@
             <div class="portal-card mb-4">
                 <div class="d-flex justify-content-between align-items-center mb-3">
                     <h3 class="mb-0" th:text="#{reconcile.rules.title}">Bank categorization rules</h3>
-                    <a class="btn btn-sm btn-outline-secondary" th:href="@{/reconcile}" th:text="#{btn.back}">Back</a>
+                    <a class="btn-portal btn-icon-action btn-icon-edit" th:href="@{/reconcile}"
+                       data-bs-toggle="tooltip" data-bs-placement="top"
+                       th:title="#{btn.back}" th:attr="aria-label=#{btn.back}">
+                        <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                    </a>
                 </div>
                 <p class="text-muted" th:text="#{reconcile.rules.help}">The lowest priority number wins; equal priorities use creation order.</p>
+                <div th:if="${sourceJournalNumber != null}" class="alert alert-info" role="status">
+                    <p class="mb-1" th:text="#{reconcile.rules.fromJournal(${sourceJournalNumber})}">
+                        Values were suggested from journal entry.
+                    </p>
+                    <p th:if="${sourceCounterpartCount > 1}" class="mb-0"
+                       th:text="#{reconcile.rules.multipleCounterparts}">
+                        This journal has multiple counterpart accounts; select the appropriate target account.
+                    </p>
+                </div>
                 <form th:action="@{/reconcile/rules}" method="post" class="row g-3">
                     <input th:if="${_csrf != null}" type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                     <div class="col-md-3">
                         <label class="form-label" for="ruleName" th:text="#{reconcile.rules.name}">Rule name</label>
-                        <input class="form-control" id="ruleName" name="name" maxlength="120" required>
+                        <input class="form-control" id="ruleName" name="name" maxlength="120"
+                               th:value="${ruleName}" required>
                     </div>
                     <div class="col-md-3">
                         <label class="form-label" for="matchText" th:text="#{reconcile.rules.matchText}">Description/reference contains</label>
-                        <input class="form-control" id="matchText" name="matchText" maxlength="255" required>
+                        <input class="form-control" id="matchText" name="matchText" maxlength="255"
+                               th:value="${matchText}" required>
                     </div>
                     <div class="col-md-2">
                         <label class="form-label" for="priority" th:text="#{reconcile.rules.priority}">Priority</label>
@@ -33,11 +48,16 @@
                         <select class="form-select" id="targetAccountId" name="targetAccountId" required>
                             <option value="" th:text="#{select.chooseAccount}">Choose account</option>
                             <option th:each="account : ${accounts}" th:value="${account.id}"
+                                    th:selected="${targetAccountId != null and account.id == targetAccountId}"
                                     th:text="${account.accountNumber + ' - ' + account.accountName}"></option>
                         </select>
                     </div>
                     <div class="col-md-1 d-flex align-items-end">
-                        <button class="btn btn-primary" type="submit" th:text="#{reconcile.rules.save}">Save</button>
+                        <button class="btn-portal btn-icon-action btn-icon-save" type="submit"
+                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                th:title="#{reconcile.rules.save}" th:attr="aria-label=#{reconcile.rules.save}">
+                            <i class="bi bi-check-lg" aria-hidden="true"></i>
+                        </button>
                     </div>
                 </form>
             </div>
@@ -60,7 +80,12 @@
                             <td>
                                 <form th:if="${rule.active}" th:action="@{/reconcile/rules/{id}/deactivate(id=${rule.id})}" method="post">
                                     <input th:if="${_csrf != null}" type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
-                                    <button class="btn btn-sm btn-outline-danger" type="submit" th:text="#{reconcile.rules.disable}">Disable</button>
+                                    <button class="btn-portal btn-icon-action btn-icon-delete" type="submit"
+                                            data-bs-toggle="tooltip" data-bs-placement="top"
+                                            th:title="#{reconcile.rules.disable}"
+                                            th:attr="aria-label=#{reconcile.rules.disable}">
+                                        <i class="bi bi-slash-circle" aria-hidden="true"></i>
+                                    </button>
                                 </form>
                                 <span th:unless="${rule.active}" class="text-muted" th:text="#{reconcile.rules.disabled}">Disabled</span>
                             </td>
@@ -75,5 +100,12 @@
         </section>
     </main>
 </div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+</script>
 </body>
 </html>

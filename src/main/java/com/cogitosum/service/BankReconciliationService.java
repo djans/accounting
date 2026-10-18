@@ -395,8 +395,9 @@ public class BankReconciliationService {
         BigDecimal openingBalance = account.getOpeningBalance() == null
                 ? BigDecimal.ZERO
                 : account.getOpeningBalance();
-        BigDecimal activity = journalEntryRepository.findPostedEntriesForAccountThroughDate(
-                        companyId, account.getId(), JournalStatus.POSTED, statementDate).stream()
+        BigDecimal activity = journalEntryRepository.findLedgerEntriesForAccountThroughDate(
+                        companyId, account.getId(),
+                        List.of(JournalStatus.POSTED, JournalStatus.REVERSED), statementDate).stream()
                 .filter(entry -> openingBalanceDate == null
                         || entry.getJournal().getJournalDate().isAfter(openingBalanceDate))
                 .map(entry -> entry.getDebit().subtract(entry.getCredit()))

@@ -9,8 +9,6 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.stereotype.Service;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 import javax.sql.DataSource;
 import java.io.IOException;
@@ -24,6 +22,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
@@ -49,7 +48,6 @@ public class DatabaseMigrationService {
     private final DatabaseSchemaResetService schemaResetService;
     private final DatabaseSchemaVersionService schemaVersionService;
     private final DatabaseConfigurationStore configurationStore;
-    private final ObjectMapper objectMapper;
     private final DataSourceProperties dataSourceProperties;
 
     public DatabaseMigrationService(
@@ -58,15 +56,13 @@ public class DatabaseMigrationService {
             DatabaseSchemaResetService schemaResetService,
             DatabaseSchemaVersionService schemaVersionService,
             DatabaseConfigurationStore configurationStore,
-            DataSourceProperties dataSourceProperties,
-            ObjectMapper objectMapper) {
+            DataSourceProperties dataSourceProperties) {
         this.sourceDataSource = sourceDataSource;
         this.backupService = backupService;
         this.schemaResetService = schemaResetService;
         this.schemaVersionService = schemaVersionService;
         this.configurationStore = configurationStore;
         this.dataSourceProperties = dataSourceProperties;
-        this.objectMapper = objectMapper;
     }
 
     public String getSourceDatabaseType() {
@@ -174,13 +170,21 @@ public class DatabaseMigrationService {
                 throw new MigrationException("database.engineMigration.error.schema");
             }
 
-            byte[] backup = backupService.exportDatabase();
-            Set<String> sourceTables = tableNamesInBackup(backup);
+            Set<String> sourceTables = backupService.getSourceTableNames();
+            if (sourceTables.isEmpty()) {
+                throw new MigrationException("database.engineMigration.error.source");
+            }
             prepareTargetSchema(targetDataSource, targetType, sourceTables);
             try (Connection targetConnection = targetDataSource.getConnection()) {
                 schemaVersionService.applyPendingMigrations(targetConnection);
             }
-            int importedRows = backupService.importDatabaseInto(backup, targetDataSource);
+            DatabaseBackupService.MigrationExport migrationExport =
+                    backupService.exportDatabaseForMigration(targetDataSource);
+            if (migrationExport.exportedTables().stream()
+                    .noneMatch(table -> "companies".equalsIgnoreCase(table))) {
+                throw new MigrationException("database.engineMigration.error.noCompatibleTables");
+            }
+            int importedRows = backupService.importDatabaseInto(migrationExport.content(), targetDataSource);
             validateSqliteForeignKeys(targetDataSource, targetType);
             try {
                 configurationStore.save(targetConfiguration);
@@ -188,10 +192,13 @@ public class DatabaseMigrationService {
                 throw new MigrationException("database.engineMigration.error.configurationSave", exception);
             }
             try (LoggingCategory.Scope ignored = LoggingCategory.open(LoggingCategory.USER_ACTIVITY)) {
-                log.info("Database migration completed: sourceType={} targetType={} importedRows={}",
-                        sourceType, targetType, importedRows);
+                log.info("Database migration completed: sourceType={} targetType={} importedRows={} "
+                                + "skippedTables={} skippedColumns={}",
+                        sourceType, targetType, importedRows, migrationExport.skippedTables().size(),
+                        migrationExport.skippedColumns().size());
             }
-            return new MigrationResult(sourceType, targetType, importedRows);
+            return new MigrationResult(sourceType, targetType, importedRows,
+                    migrationExport.skippedTables(), migrationExport.skippedColumns());
         } catch (MigrationException exception) {
             if (exception.getCause() != null) {
                 logTechnicalFailure(sourceType, targetType, exception.getCause(),
@@ -298,17 +305,6 @@ public class DatabaseMigrationService {
         }
     }
 
-    private Set<String> tableNamesInBackup(byte[] content) throws IOException {
-        JsonNode backup = objectMapper.readTree(content);
-        Set<String> tableNames = new HashSet<>();
-        backup.path("tables").forEach(table ->
-                tableNames.add(table.path("name").asText().toLowerCase(Locale.ROOT)));
-        if (tableNames.isEmpty()) {
-            throw new MigrationException("database.engineMigration.error.source");
-        }
-        return tableNames;
-    }
-
     private String databaseType(DatabaseMetaData metadata) throws SQLException {
         String product = metadata.getDatabaseProductName().toLowerCase(Locale.ROOT);
         if (product.contains("mysql") || product.contains("mariadb")) {
@@ -347,7 +343,16 @@ public class DatabaseMigrationService {
         return url + (url.contains("?") ? "&" : "?") + "createDatabaseIfNotExist=true";
     }
 
-    public record MigrationResult(String sourceType, String targetType, int importedRows) {
+    public record MigrationResult(
+            String sourceType,
+            String targetType,
+            int importedRows,
+            List<String> skippedTables,
+            List<String> skippedColumns) {
+        public MigrationResult {
+            skippedTables = List.copyOf(skippedTables);
+            skippedColumns = List.copyOf(skippedColumns);
+        }
     }
 
     public record MysqlConnectionDetails(String jdbcUrl, String username, String password) {

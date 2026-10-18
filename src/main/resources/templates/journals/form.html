@@ -50,11 +50,22 @@
                     <div id="balanceWarning" class="flash flash-error" role="alert" style="display:none">
                         <p id="balanceWarningMessage"></p>
                         <div class="form-actions">
-                            <button type="button" id="continueEditing" class="btn-portal btn-ghost btn-sm"
-                                    th:text="#{form.continueEditing}">Continue editing</button>
-                            <button type="button" id="resetJournal" class="btn-portal btn-danger btn-sm"
-                                    th:text="#{form.resetJournal}">Reset journal</button>
-                            <a th:href="@{/journals}" class="btn-portal btn-ghost btn-sm" th:text="#{btn.cancel}">Cancel</a>
+                            <button type="button" id="continueEditing"
+                                    class="btn-portal btn-icon-action btn-icon-edit"
+                                    th:title="#{form.continueEditing}"
+                                    th:attr="aria-label=#{form.continueEditing}">
+                                <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                            </button>
+                            <button type="button" id="resetJournal"
+                                    class="btn-portal btn-icon-action btn-icon-delete"
+                                    th:title="#{form.resetJournal}"
+                                    th:attr="aria-label=#{form.resetJournal}">
+                                <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                            </button>
+                            <a th:href="@{/journals}" class="btn-portal btn-icon-action btn-icon-delete"
+                               th:title="#{btn.cancel}" th:attr="aria-label=#{btn.cancel}">
+                                <i class="bi bi-x-lg" aria-hidden="true"></i>
+                            </a>
                         </div>
                     </div>
 
@@ -65,8 +76,10 @@
                             <small class="text-muted d-block" th:text="#{form.creditSuggestionHelp}">Focus a credit field to suggest the balancing amount.</small>
                             <small class="text-muted d-block" th:text="#{form.taxItemHelp}">Tax items use the line amount as the taxable base for tax filings; they do not create journal entries.</small>
                         </div>
-                        <button type="button" class="btn-portal btn-ghost btn-sm" onclick="addEntry()">
-                            <i class="bi bi-plus-lg"></i> <span th:text="#{btn.addLine}">Add line</span>
+                        <button type="button" class="btn-portal btn-icon-action btn-icon-save"
+                                onclick="addEntry()" th:title="#{btn.addLine}"
+                                th:attr="aria-label=#{btn.addLine}">
+                            <i class="bi bi-plus-lg" aria-hidden="true"></i>
                         </button>
                     </div>
                     <table class="table-portal entries-table">
@@ -96,13 +109,22 @@
                             <td><select name="partyRefs" th:attr="data-selected-value=${entry.partyRef}"></select></td>
                             <td><select name="taxItemIds" th:attr="data-selected-value=${entry.taxItemId}"></select></td>
                             <td><input type="text" name="descriptions" th:value="${entry.description}"/></td>
-                            <td><button type="button" class="btn-portal btn-danger btn-sm" onclick="removeEntry(this)"><i class="bi bi-x"></i></button></td>
+                            <td>
+                                <button type="button" class="btn-portal btn-icon-action btn-icon-delete btn-sm"
+                                        onclick="removeEntry(this)" th:title="#{form.removeJournalLine}"
+                                        th:attr="aria-label=#{form.removeJournalLine}">
+                                    <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                </button>
+                            </td>
                         </tr>
                         </tbody>
                     </table>
 
                     <div class="form-actions">
-                        <a th:href="@{/journals}" class="btn-portal btn-ghost" th:text="#{btn.cancel}">Cancel</a>
+                        <a th:href="@{/journals}" class="btn-portal btn-icon-action btn-icon-delete"
+                           th:title="#{btn.cancel}" th:attr="aria-label=#{btn.cancel}">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </a>
                         <button type="submit" class="btn-portal btn-icon-action btn-icon-save"
                                 th:title="#{btn.save}" th:attr="aria-label=#{btn.save}">
                             <i class="bi bi-check-lg" aria-hidden="true"></i>
@@ -142,6 +164,7 @@ const accounts = /*[[${accounts}]]*/ [];
 const chooseAccount = /*[[#{select.chooseAccount}]]*/ 'Select account...';
 const unbalancedMessage = /*[[#{form.journalNotBalanced}]]*/ 'The journal is not balanced.';
 const confirmResetMessage = /*[[#{form.confirmResetJournal}]]*/ 'Reset this journal?';
+const removeJournalLineLabel = /*[[#{form.removeJournalLine}]]*/ 'Remove journal line';
 const postedEditConfirmation = journalForm => journalForm.dataset.confirmMessage;
 const partyOptions = document.getElementById('partyOptionsTemplate').innerHTML;
 const taxItemOptions = document.getElementById('taxItemOptionsTemplate').innerHTML;
@@ -170,7 +193,11 @@ function addEntry() {
         <td><select name="partyRefs">${partyOptions}</select></td>
         <td><select name="taxItemIds">${taxItemOptions}</select></td>
         <td><input type="text" name="descriptions"/></td>
-        <td><button type="button" class="btn-portal btn-danger btn-sm" onclick="removeEntry(this)"><i class="bi bi-x"></i></button></td>
+        <td><button type="button" class="btn-portal btn-icon-action btn-icon-delete btn-sm"
+                    onclick="removeEntry(this)" title="${removeJournalLineLabel}"
+                    aria-label="${removeJournalLineLabel}">
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button></td>
     `;
     tbody.appendChild(tr);
 }

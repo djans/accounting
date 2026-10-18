@@ -21,6 +21,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.util.ArrayList;
+import java.util.List;
+
 @Controller
 @RequestMapping("/admin/database/migrate")
 public class DatabaseEngineMigrationWebController {
@@ -122,6 +125,18 @@ public class DatabaseEngineMigrationWebController {
         attributes.addFlashAttribute("migrationTargetType", result.targetType());
         attributes.addFlashAttribute("flashSuccess", message("database.engineMigration.success",
                 result.importedRows(), databaseTypeLabel(result.targetType())));
+        List<String> skippedItems = new ArrayList<>();
+        if (!result.skippedTables().isEmpty()) {
+            skippedItems.add(message(
+                    "database.engineMigration.skippedTables", String.join(", ", result.skippedTables())));
+        }
+        if (!result.skippedColumns().isEmpty()) {
+            skippedItems.add(message(
+                    "database.engineMigration.skippedColumns", String.join(", ", result.skippedColumns())));
+        }
+        if (!skippedItems.isEmpty()) {
+            attributes.addFlashAttribute("flashInfo", String.join(" ", skippedItems));
+        }
         return "redirect:/admin/database/migrate/complete";
     }
 

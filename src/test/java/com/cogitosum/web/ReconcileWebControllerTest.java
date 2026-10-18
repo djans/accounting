@@ -4,9 +4,11 @@ import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.GeneralJournal;
 import com.cogitosum.entity.JournalEntry;
+import com.cogitosum.entity.JournalStatus;
 import com.cogitosum.entity.BankReconciliationSession;
 import com.cogitosum.service.BankReconciliationService;
 import com.cogitosum.service.BankReconciliationReportPdfService;
+import com.cogitosum.service.GeneralJournalService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -43,6 +45,9 @@ class ReconcileWebControllerTest {
 
     @MockitoBean
     private BankReconciliationReportPdfService reportPdfService;
+
+    @MockitoBean
+    private GeneralJournalService journalService;
 
     @Test
     void reconcileListsOnlyBankAccountsProvidedByTheService() throws Exception {
@@ -112,6 +117,85 @@ class ReconcileWebControllerTest {
     }
 
     @Test
+    void ruleFromPostedJournalPrefillsMatchAndSingleCounterpartAccount() throws Exception {
+        GeneralJournal journal = new GeneralJournal();
+        journal.setId(42L);
+        journal.setJournalNumber("JL-EXAMPLE");
+        journal.setNarrative("Monthly bank charge");
+        journal.setStatus(JournalStatus.POSTED);
+
+        JournalEntry bankEntry = new JournalEntry();
+        bankEntry.setJournal(journal);
+        bankEntry.setAccount(bankAccount(1L));
+        bankEntry.setDescription("Service fee");
+
+        ChartOfAccount expenseAccount = new ChartOfAccount();
+        expenseAccount.setId(2L);
+        expenseAccount.setAccountNumber("6100");
+        expenseAccount.setAccountName("Bank fees");
+        expenseAccount.setCategory(AccountCategory.EXPENSE);
+        expenseAccount.setActive(true);
+        JournalEntry expenseEntry = new JournalEntry();
+        expenseEntry.setJournal(journal);
+        expenseEntry.setAccount(expenseAccount);
+        journal.getEntries().addAll(List.of(bankEntry, expenseEntry));
+
+        when(journalService.getJournalById(42L)).thenReturn(Optional.of(journal));
+        when(reconciliationService.getCategorizationRules()).thenReturn(List.of());
+        when(reconciliationService.getCategorizationAccounts()).thenReturn(List.of(expenseAccount));
+
+        mvc.perform(get("/reconcile/rules/from-journal/42"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("reconcile_rules"))
+                .andExpect(model().attribute("ruleName", "JL-EXAMPLE - Service fee"))
+                .andExpect(model().attribute("matchText", "Service fee"))
+                .andExpect(model().attribute("targetAccountId", 2L))
+                .andExpect(content().string(containsString("value=\"Service fee\"")))
+                .andExpect(content().string(containsString("value=\"2\" selected=\"selected\"")));
+    }
+
+    @Test
+    void ruleFromJournalLeavesTargetUnselectedWhenThereAreMultipleCounterparts() throws Exception {
+        GeneralJournal journal = new GeneralJournal();
+        journal.setId(43L);
+        journal.setJournalNumber("JL-MULTI");
+        journal.setNarrative("Monthly service");
+        journal.setStatus(JournalStatus.POSTED);
+
+        JournalEntry bankEntry = new JournalEntry();
+        bankEntry.setAccount(bankAccount(1L));
+        ChartOfAccount firstTarget = expenseAccount(2L, "Bank fees");
+        ChartOfAccount secondTarget = expenseAccount(3L, "Office expenses");
+        JournalEntry firstCounterpart = new JournalEntry();
+        firstCounterpart.setAccount(firstTarget);
+        JournalEntry secondCounterpart = new JournalEntry();
+        secondCounterpart.setAccount(secondTarget);
+        journal.getEntries().addAll(List.of(bankEntry, firstCounterpart, secondCounterpart));
+
+        when(journalService.getJournalById(43L)).thenReturn(Optional.of(journal));
+        when(reconciliationService.getCategorizationRules()).thenReturn(List.of());
+        when(reconciliationService.getCategorizationAccounts()).thenReturn(List.of(firstTarget, secondTarget));
+
+        mvc.perform(get("/reconcile/rules/from-journal/43"))
+                .andExpect(status().isOk())
+                .andExpect(model().attribute("targetAccountId", (Object) null))
+                .andExpect(model().attribute("sourceCounterpartCount", 2))
+                .andExpect(content().string(containsString("multiple active non-bank counterpart accounts")));
+    }
+
+    @Test
+    void ruleCannotBeCreatedFromAnUnpostedJournal() throws Exception {
+        GeneralJournal journal = new GeneralJournal();
+        journal.setId(44L);
+        journal.setStatus(JournalStatus.DRAFT);
+        when(journalService.getJournalById(44L)).thenReturn(Optional.of(journal));
+
+        mvc.perform(get("/reconcile/rules/from-journal/44"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/journals/44"));
+    }
+
+    @Test
     void reportDownloadReturnsPdfAsAttachment() throws Exception {
         when(reportPdfService.getPdfReport(31L)).thenReturn(Optional.of(
                 new BankReconciliationReportPdfService.PdfReport(
@@ -167,6 +251,16 @@ class ReconcileWebControllerTest {
         account.setAccountNumber("1001");
         account.setAccountName("Bank");
         account.setCategory(AccountCategory.BANK);
+        account.setActive(true);
+        return account;
+    }
+
+    private ChartOfAccount expenseAccount(Long id, String name) {
+        ChartOfAccount account = new ChartOfAccount();
+        account.setId(id);
+        account.setAccountNumber(String.valueOf(6000 + id));
+        account.setAccountName(name);
+        account.setCategory(AccountCategory.EXPENSE);
         account.setActive(true);
         return account;
     }

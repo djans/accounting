@@ -53,14 +53,29 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, Long
             from JournalEntry entry
             where entry.journal.company.id = :companyId
               and entry.account.id = :accountId
-              and entry.journal.status = :status
+              and entry.journal.status in :statuses
               and entry.journal.journalDate <= :throughDate
             order by entry.journal.journalDate, entry.journal.id, entry.lineNumber
             """)
-    List<JournalEntry> findPostedEntriesForAccountThroughDate(
+    List<JournalEntry> findLedgerEntriesForAccountThroughDate(
             @Param("companyId") Long companyId,
             @Param("accountId") Long accountId,
-            @Param("status") JournalStatus status,
+            @Param("statuses") List<JournalStatus> statuses,
+            @Param("throughDate") LocalDate throughDate);
+
+    @Query("""
+            select entry.account.id, coalesce(sum(entry.debit), 0), coalesce(sum(entry.credit), 0)
+            from JournalEntry entry
+            where entry.journal.company.id = :companyId
+              and entry.journal.status in :statuses
+              and entry.journal.journalDate <= :throughDate
+              and (entry.account.openingBalanceDate is null
+                   or entry.journal.journalDate > entry.account.openingBalanceDate)
+            group by entry.account.id
+            """)
+    List<Object[]> sumLedgerDebitCreditByAccountThroughDate(
+            @Param("companyId") Long companyId,
+            @Param("statuses") List<JournalStatus> statuses,
             @Param("throughDate") LocalDate throughDate);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

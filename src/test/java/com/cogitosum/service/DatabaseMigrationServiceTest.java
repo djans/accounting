@@ -10,7 +10,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import tools.jackson.databind.ObjectMapper;
 import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
@@ -21,6 +20,8 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
 import java.util.List;
+import java.util.Set;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,7 +46,7 @@ class DatabaseMigrationServiceTest {
         when(sourceMetadata.getDatabaseProductName()).thenReturn("MySQL");
 
         DatabaseBackupService backupService = mock(DatabaseBackupService.class);
-        when(backupService.exportDatabase()).thenThrow(new IllegalStateException(
+        when(backupService.getSourceTableNames()).thenThrow(new IllegalStateException(
                 "Failed for jdbc:mysql://source/db?password=source-secret"));
         DatabaseSchemaVersionService schemaVersionService = mock(DatabaseSchemaVersionService.class);
         when(schemaVersionService.getStatus()).thenReturn(new DatabaseSchemaVersionService.Status(
@@ -58,8 +59,7 @@ class DatabaseMigrationServiceTest {
                 new DatabaseSchemaResetService(sourceDataSource, schemaVersionService),
                 schemaVersionService,
                 new DatabaseConfigurationStore(tempDir.resolve("database.properties")),
-                dataSourceProperties,
-                new ObjectMapper());
+                dataSourceProperties);
 
         Logger logger = (Logger) LoggerFactory.getLogger(DatabaseMigrationService.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
@@ -105,8 +105,7 @@ class DatabaseMigrationServiceTest {
                 new DatabaseSchemaResetService(sourceDataSource, schemaVersionService),
                 schemaVersionService,
                 new DatabaseConfigurationStore(tempDir.resolve("database.properties")),
-                dataSourceProperties,
-                new ObjectMapper());
+                dataSourceProperties);
 
         DatabaseMigrationService.MysqlConnectionDetails details =
                 service.getSourceMysqlConnectionDetails();
@@ -127,13 +126,17 @@ class DatabaseMigrationServiceTest {
         when(sourceMetadata.getDatabaseProductName()).thenReturn("MySQL");
 
         DatabaseBackupService backupService = mock(DatabaseBackupService.class);
-        when(backupService.exportDatabase()).thenReturn("""
-                {
-                  "format": "cogitosum-accounting-backup",
-                  "version": 1,
-                  "tables": [{"name": "companies", "rows": []}]
-                }
-                """.getBytes(StandardCharsets.UTF_8));
+        when(backupService.getSourceTableNames()).thenReturn(Set.of("companies", "bank_accounts"));
+        when(backupService.exportDatabaseForMigration(any(DataSource.class))).thenReturn(
+                new DatabaseBackupService.MigrationExport("""
+                        {
+                          "format": "cogitosum-accounting-backup",
+                          "version": 1,
+                          "tables": [{"name": "companies", "rows": []}]
+                        }
+                        """.getBytes(StandardCharsets.UTF_8),
+                        List.of("companies"), List.of("bank_accounts"),
+                        List.of("customers.payment_terms_days")));
         when(backupService.importDatabaseInto(any(byte[].class), any(DataSource.class))).thenReturn(3);
 
         DatabaseSchemaVersionService schemaVersionService = mock(DatabaseSchemaVersionService.class);
@@ -149,7 +152,7 @@ class DatabaseMigrationServiceTest {
         DataSourceProperties dataSourceProperties = new DataSourceProperties();
         DatabaseMigrationService service = new DatabaseMigrationService(
                 sourceDataSource, backupService, schemaResetService, schemaVersionService,
-                configurationStore, dataSourceProperties, new ObjectMapper());
+                configurationStore, dataSourceProperties);
         Path targetFile = tempDir.resolve("new-target.sqlite");
 
         DatabaseMigrationService.MigrationResult result =
@@ -158,6 +161,8 @@ class DatabaseMigrationServiceTest {
         assertEquals("mysql", result.sourceType());
         assertEquals("sqlite", result.targetType());
         assertEquals(3, result.importedRows());
+        assertEquals(List.of("bank_accounts"), result.skippedTables());
+        assertEquals(List.of("customers.payment_terms_days"), result.skippedColumns());
         assertTrue(Files.isRegularFile(targetFile));
         assertEquals("sqlite", configurationStore.load().getProperty("app.database.type"));
         assertEquals("org.sqlite.JDBC",
@@ -173,6 +178,44 @@ class DatabaseMigrationServiceTest {
     }
 
     @Test
+    void refusesMigrationWhenSourceHasNoCoreApplicationTables() throws Exception {
+        DataSource sourceDataSource = mock(DataSource.class);
+        Connection sourceConnection = mock(Connection.class);
+        DatabaseMetaData sourceMetadata = mock(DatabaseMetaData.class);
+        when(sourceDataSource.getConnection()).thenReturn(sourceConnection);
+        when(sourceConnection.getMetaData()).thenReturn(sourceMetadata);
+        when(sourceMetadata.getDatabaseProductName()).thenReturn("MySQL");
+
+        DatabaseBackupService backupService = mock(DatabaseBackupService.class);
+        when(backupService.getSourceTableNames()).thenReturn(Set.of("bank_accounts"));
+        when(backupService.exportDatabaseForMigration(any(DataSource.class))).thenReturn(
+                new DatabaseBackupService.MigrationExport(
+                        "{\"format\":\"cogitosum-accounting-backup\",\"version\":1,\"tables\":[]}"
+                                .getBytes(StandardCharsets.UTF_8),
+                        List.of(), List.of("bank_accounts"), List.of()));
+
+        DatabaseSchemaVersionService schemaVersionService = mock(DatabaseSchemaVersionService.class);
+        DatabaseSchemaVersionService.Status currentSchema = new DatabaseSchemaVersionService.Status(
+                "1.1.0", "1.1.0", List.of(), List.of(), true, true, null);
+        when(schemaVersionService.getStatus()).thenReturn(currentSchema);
+        when(schemaVersionService.applyPendingMigrations(any(Connection.class))).thenReturn(currentSchema);
+
+        DatabaseMigrationService service = new DatabaseMigrationService(
+                sourceDataSource,
+                backupService,
+                new DatabaseSchemaResetService(sourceDataSource, schemaVersionService),
+                schemaVersionService,
+                new DatabaseConfigurationStore(tempDir.resolve("database.properties")),
+                new DataSourceProperties());
+
+        DatabaseMigrationService.MigrationException exception = assertThrows(
+                DatabaseMigrationService.MigrationException.class,
+                () -> service.migrateToSqlite(tempDir.resolve("no-compatible-tables.sqlite").toString()));
+
+        assertEquals("database.engineMigration.error.noCompatibleTables", exception.messageKey());
+    }
+
+    @Test
     void refusesDestinationWithUnrelatedObjectsWithoutChangingIt() throws Exception {
         DataSource sourceDataSource = mock(DataSource.class);
         Connection sourceConnection = mock(Connection.class);
@@ -182,13 +225,7 @@ class DatabaseMigrationServiceTest {
         when(sourceMetadata.getDatabaseProductName()).thenReturn("MySQL");
 
         DatabaseBackupService backupService = mock(DatabaseBackupService.class);
-        when(backupService.exportDatabase()).thenReturn("""
-                {
-                  "format": "cogitosum-accounting-backup",
-                  "version": 1,
-                  "tables": [{"name": "companies", "rows": []}]
-                }
-                """.getBytes(StandardCharsets.UTF_8));
+        when(backupService.getSourceTableNames()).thenReturn(Set.of("companies"));
         DatabaseSchemaVersionService schemaVersionService = mock(DatabaseSchemaVersionService.class);
         when(schemaVersionService.getStatus()).thenReturn(new DatabaseSchemaVersionService.Status(
                 "1.1.0", "1.1.0", List.of(), List.of(), true, true, null));
@@ -208,8 +245,7 @@ class DatabaseMigrationServiceTest {
                 new DatabaseSchemaResetService(sourceDataSource, schemaVersionService),
                 schemaVersionService,
                 configurationStore,
-                new DataSourceProperties(),
-                new ObjectMapper());
+                new DataSourceProperties());
 
         DatabaseMigrationService.MigrationException exception = assertThrows(
                 DatabaseMigrationService.MigrationException.class,

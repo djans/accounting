@@ -1,6 +1,7 @@
 package com.cogitosum.web;
 
 import com.cogitosum.config.LoggingCategory;
+import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.GeneralJournal;
 import com.cogitosum.entity.JournalEntry;
@@ -39,6 +40,8 @@ import java.util.Optional;
 @RequestMapping("/journals")
 public class JournalWebController {
     private static final Logger log = LoggerFactory.getLogger(JournalWebController.class);
+    private static final List<String> RECONCILIATION_STATUS_FILTERS =
+            List.of("cleared", "notCleared", "partiallyCleared");
 
     @Autowired private GeneralJournalService journalService;
     @Autowired private ChartOfAccountService accountService;
@@ -52,21 +55,22 @@ public class JournalWebController {
     @Autowired private UserShortIdService shortIdService;
 
     @GetMapping
-    public String list(@RequestParam(required = false) JournalStatus status, Model model) {
-        List<GeneralJournal> journals = status == null
-                ? journalService.getAllJournals()
-                : journalService.getJournalsByStatus(status);
+    public String list(Model model) {
+        List<GeneralJournal> journals = journalService.getAllJournals();
         Map<Long, BigDecimal> journalAmounts = new HashMap<>();
+        Map<Long, String> journalReconciliationStatuses = new HashMap<>();
         for (GeneralJournal journal : journals) {
             BigDecimal amount = journal.getEntries().stream()
                     .map(entry -> entry.getDebit() == null ? BigDecimal.ZERO : entry.getDebit())
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
             journalAmounts.put(journal.getId(), amount);
+            journalReconciliationStatuses.put(journal.getId(), reconciliationStatus(journal));
         }
         model.addAttribute("journals", journals);
         model.addAttribute("journalAmounts", journalAmounts);
+        model.addAttribute("journalReconciliationStatuses", journalReconciliationStatuses);
         model.addAttribute("journalStatuses", JournalStatus.values());
-        model.addAttribute("selectedStatus", status);
+        model.addAttribute("reconciliationStatusFilters", RECONCILIATION_STATUS_FILTERS);
         model.addAttribute("dateFilterPeriods", taxFilingService.getDateFilterPeriods(LocalDate.now()));
         return "journals/list";
     }
@@ -335,15 +339,52 @@ public class JournalWebController {
                     model.addAttribute("journal", j);
                     model.addAttribute("totalDr", totalDr);
                     model.addAttribute("totalCr", totalCr);
+                    model.addAttribute("journalReconciliationStatus", reconciliationStatus(j));
                     model.addAttribute("postedJournalEditingEnabled",
                             journalService.isPostedJournalEditingEnabled());
                     model.addAttribute("directJournal", journalService.isDirectlyEntered(j));
+                    model.addAttribute("bankCategorizationExampleAvailable",
+                            hasBankCategorizationExample(j));
                     return "journals/detail";
                 })
                 .orElseGet(() -> {
                     ra.addFlashAttribute("flashError", "Journal not found");
                     return "redirect:/journals";
                 });
+    }
+
+    private String reconciliationStatus(GeneralJournal journal) {
+        if (journal.getStatus() != JournalStatus.POSTED) {
+            return null;
+        }
+        List<JournalEntry> bankEntries = journal.getEntries().stream()
+                .filter(entry -> entry.getAccount() != null
+                        && entry.getAccount().getCategory() == AccountCategory.BANK)
+                .toList();
+        if (bankEntries.isEmpty()) {
+            return null;
+        }
+        long clearedCount = bankEntries.stream().filter(JournalEntry::isCleared).count();
+        if (clearedCount == bankEntries.size()) {
+            return "cleared";
+        }
+        return clearedCount > 0 ? "partiallyCleared" : "notCleared";
+    }
+
+    private boolean hasBankCategorizationExample(GeneralJournal journal) {
+        if (journal.getStatus() != JournalStatus.POSTED) {
+            return false;
+        }
+        long bankLineCount = journal.getEntries().stream()
+                .filter(entry -> entry.getAccount() != null
+                        && entry.getAccount().getCategory() == AccountCategory.BANK)
+                .count();
+        boolean hasActiveCounterpart = journal.getEntries().stream()
+                .map(JournalEntry::getAccount)
+                .anyMatch(account -> account != null
+                        && account.getCategory() != AccountCategory.BANK
+                        && Boolean.TRUE.equals(account.getActive()));
+        return bankLineCount == 1 && hasActiveCounterpart;
     }
 
     @PostMapping("/{id}/post")

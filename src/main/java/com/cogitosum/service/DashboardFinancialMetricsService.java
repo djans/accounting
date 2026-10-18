@@ -3,9 +3,7 @@ package com.cogitosum.service;
 import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.Company;
-import com.cogitosum.entity.GeneralLedger;
 import com.cogitosum.entity.TaxItem;
-import com.cogitosum.repository.GeneralLedgerRepository;
 import com.cogitosum.repository.TaxItemRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,8 +11,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Month;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -22,16 +20,16 @@ import java.util.Set;
 public class DashboardFinancialMetricsService {
 
     private final CurrentCompanyContext companyContext;
-    private final GeneralLedgerRepository ledgerRepository;
+    private final ChartOfAccountService chartOfAccountService;
     private final TaxItemRepository taxItemRepository;
     private final AccountingReportService reportService;
 
     public DashboardFinancialMetricsService(CurrentCompanyContext companyContext,
-                                            GeneralLedgerRepository ledgerRepository,
+                                            ChartOfAccountService chartOfAccountService,
                                             TaxItemRepository taxItemRepository,
                                             AccountingReportService reportService) {
         this.companyContext = companyContext;
-        this.ledgerRepository = ledgerRepository;
+        this.chartOfAccountService = chartOfAccountService;
         this.taxItemRepository = taxItemRepository;
         this.reportService = reportService;
     }
@@ -51,24 +49,20 @@ public class DashboardFinancialMetricsService {
         BigDecimal revenue = requireAmount(incomeStatement.get("totalRevenue"), "total revenue");
         BigDecimal netProfit = requireAmount(incomeStatement.get("netIncome"), "net profit");
 
-        Map<Long, GeneralLedger> ledgersByAccountId = new HashMap<>();
-        for (GeneralLedger ledger : ledgerRepository.findAllByCompanyIdOrderByAccountAccountNumberAsc(companyId)) {
-            if (ledger.getAccount() != null) {
-                ledgersByAccountId.put(ledger.getAccount().getId(), ledger);
-            }
-        }
+        List<ChartOfAccount> accounts = chartOfAccountService.getAllAccounts();
+        Map<Long, BigDecimal> balancesByAccountId = chartOfAccountService.getBalancesAsOf(accounts, asOf);
 
-        BigDecimal cash = balanceForCategory(ledgersByAccountId, AccountCategory.BANK);
+        BigDecimal cash = balanceForCategory(accounts, balancesByAccountId, AccountCategory.BANK);
         BigDecimal receivables =
-                balanceForCategory(ledgersByAccountId, AccountCategory.ACCOUNTS_RECEIVABLE);
-        BigDecimal payables = balanceForCategory(ledgersByAccountId, AccountCategory.ACCOUNTS_PAYABLE);
-        BigDecimal taxesPayable = taxesPayable(companyId, ledgersByAccountId);
+                balanceForCategory(accounts, balancesByAccountId, AccountCategory.ACCOUNTS_RECEIVABLE);
+        BigDecimal payables = balanceForCategory(accounts, balancesByAccountId, AccountCategory.ACCOUNTS_PAYABLE);
+        BigDecimal taxesPayable = taxesPayable(companyId, balancesByAccountId);
 
         return new Metrics(revenue, netProfit, cash, taxesPayable, receivables, payables,
                 fiscalYearStart, asOf);
     }
 
-    private BigDecimal taxesPayable(Long companyId, Map<Long, GeneralLedger> ledgersByAccountId) {
+    private BigDecimal taxesPayable(Long companyId, Map<Long, BigDecimal> balancesByAccountId) {
         Set<Long> payableAccountIds = new HashSet<>();
         for (TaxItem taxItem : taxItemRepository.findAllByCompanyIdOrderByCodeAsc(companyId)) {
             ChartOfAccount payableAccount = taxItem.getPayableAccount();
@@ -77,18 +71,17 @@ public class DashboardFinancialMetricsService {
             }
         }
         return payableAccountIds.stream()
-                .map(ledgersByAccountId::get)
-                .filter(ledger -> ledger != null)
-                .map(GeneralLedger::getBalance)
+                .map(balancesByAccountId::get)
                 .map(DashboardFinancialMetricsService::zero)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    private BigDecimal balanceForCategory(Map<Long, GeneralLedger> ledgersByAccountId,
+    private BigDecimal balanceForCategory(List<ChartOfAccount> accounts,
+                                           Map<Long, BigDecimal> balancesByAccountId,
                                            AccountCategory category) {
-        return ledgersByAccountId.values().stream()
-                .filter(ledger -> ledger.getAccount().getCategory() == category)
-                .map(GeneralLedger::getBalance)
+        return accounts.stream()
+                .filter(account -> account.getCategory() == category)
+                .map(account -> balancesByAccountId.get(account.getId()))
                 .map(DashboardFinancialMetricsService::zero)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }

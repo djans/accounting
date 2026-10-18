@@ -72,6 +72,39 @@ CREATE TABLE IF NOT EXISTS customers (
     country         VARCHAR(255) NOT NULL,
     business_number VARCHAR(255) NULL,
     gst_number      VARCHAR(255) NULL,
+    qst_number      VARCHAR(255) NULL,
+    company_name    VARCHAR(255) NULL,
+    title           VARCHAR(255) NULL,
+    first_name      VARCHAR(255) NULL,
+    middle_initial  VARCHAR(255) NULL,
+    last_name       VARCHAR(255) NULL,
+    job_title       VARCHAR(255) NULL,
+    main_phone      VARCHAR(255) NULL,
+    work_phone      VARCHAR(255) NULL,
+    mobile_phone    VARCHAR(255) NULL,
+    fax             VARCHAR(255) NULL,
+    website         VARCHAR(255) NULL,
+    secondary_email VARCHAR(255) NULL,
+    cc_email        VARCHAR(255) NULL,
+    ship_to_address VARCHAR(1000) NULL,
+    account_number  VARCHAR(255) NULL,
+    payment_terms   VARCHAR(255) NULL,
+    billing_rate_level VARCHAR(255) NULL,
+    print_on_cheque_as VARCHAR(255) NULL,
+    credit_limit    DECIMAL(19, 2) NULL,
+    tax_return_type VARCHAR(255) NULL,
+    tax_reporting_period VARCHAR(255) NULL,
+    tax_period_ending VARCHAR(255) NULL,
+    tax_label       VARCHAR(255) NULL,
+    sales_tax_registration_number VARCHAR(255) NULL,
+    sales_tax_account_id BIGINT NULL,
+    purchase_tax_account_id BIGINT NULL,
+    track_sales_tax_separately BOOLEAN NOT NULL DEFAULT FALSE,
+    track_purchase_tax_separately BOOLEAN NOT NULL DEFAULT FALSE,
+    tax_on_other_taxes BOOLEAN NOT NULL DEFAULT FALSE,
+    tax_included_on_sales BOOLEAN NOT NULL DEFAULT FALSE,
+    notes           VARCHAR(2000) NULL,
+    inactive        BOOLEAN NOT NULL DEFAULT FALSE,
     created_at      DATETIME  NOT NULL,
     updated_at      DATETIME  NOT NULL,
     PRIMARY KEY (id),
@@ -274,6 +307,7 @@ CREATE TABLE IF NOT EXISTS payments (
     company_id      BIGINT         NOT NULL,
     invoice_id      BIGINT         NOT NULL,
     bank_account_id BIGINT         NULL,
+    ar_account_id   BIGINT         NULL REFERENCES chart_of_accounts (id),
     amount          DECIMAL(19, 2) NOT NULL,
     payment_date    DATE           NOT NULL,
     payment_method  VARCHAR(32)    NOT NULL,
@@ -290,6 +324,7 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE INDEX IF NOT EXISTS idx_payments_company ON payments (company_id);
 CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments (invoice_id);
 CREATE INDEX IF NOT EXISTS idx_payments_bank_account ON payments (bank_account_id);
+CREATE INDEX IF NOT EXISTS idx_payments_ar_account ON payments (ar_account_id);
 CREATE INDEX IF NOT EXISTS idx_payments_status ON payments (status);
 CREATE INDEX IF NOT EXISTS idx_payments_date ON payments (payment_date);
 
@@ -487,6 +522,43 @@ CREATE TABLE IF NOT EXISTS vendors (
     business_number VARCHAR(255) NULL,
     gst_number      VARCHAR(255) NULL,
     qst_number      VARCHAR(255) NULL,
+    company_name    VARCHAR(255) NULL,
+    title           VARCHAR(255) NULL,
+    first_name      VARCHAR(255) NULL,
+    middle_initial  VARCHAR(255) NULL,
+    last_name       VARCHAR(255) NULL,
+    job_title       VARCHAR(255) NULL,
+    main_phone      VARCHAR(255) NULL,
+    work_phone      VARCHAR(255) NULL,
+    mobile_phone    VARCHAR(255) NULL,
+    fax             VARCHAR(255) NULL,
+    website         VARCHAR(255) NULL,
+    secondary_email VARCHAR(255) NULL,
+    cc_email        VARCHAR(255) NULL,
+    ship_from_address VARCHAR(1000) NULL,
+    account_number  VARCHAR(255) NULL,
+    payment_terms   VARCHAR(255) NULL,
+    billing_rate_level VARCHAR(255) NULL,
+    print_on_cheque_as VARCHAR(255) NULL,
+    credit_limit    DECIMAL(19, 2) NULL,
+    tax_agency      BOOLEAN NOT NULL DEFAULT FALSE,
+    tax_return_type VARCHAR(255) NULL,
+    tax_reporting_period VARCHAR(255) NULL,
+    tax_period_ending VARCHAR(255) NULL,
+    tax_label       VARCHAR(255) NULL,
+    sales_tax_registration_number VARCHAR(255) NULL,
+    sales_tax_account_id BIGINT NULL REFERENCES chart_of_accounts (id),
+    purchase_tax_account_id BIGINT NULL REFERENCES chart_of_accounts (id),
+    track_sales_tax_separately BOOLEAN NOT NULL DEFAULT FALSE,
+    track_purchase_tax_separately BOOLEAN NOT NULL DEFAULT FALSE,
+    tax_on_other_taxes BOOLEAN NOT NULL DEFAULT FALSE,
+    tax_included_on_expenses BOOLEAN NOT NULL DEFAULT FALSE,
+    default_expense_account1_id BIGINT NULL REFERENCES chart_of_accounts (id),
+    default_expense_account2_id BIGINT NULL REFERENCES chart_of_accounts (id),
+    default_expense_account3_id BIGINT NULL REFERENCES chart_of_accounts (id),
+    vendor_type     VARCHAR(255) NULL,
+    custom_fields   VARCHAR(2000) NULL,
+    inactive        BOOLEAN NOT NULL DEFAULT FALSE,
     created_at      DATETIME  NOT NULL,
     updated_at      DATETIME  NOT NULL,
     PRIMARY KEY (id),
@@ -494,6 +566,11 @@ CREATE TABLE IF NOT EXISTS vendors (
     CONSTRAINT fk_vendors_company FOREIGN KEY (company_id) REFERENCES companies (id)
 );
 CREATE INDEX IF NOT EXISTS idx_vendors_company ON vendors (company_id);
+CREATE INDEX IF NOT EXISTS idx_vendors_sales_tax_account ON vendors (sales_tax_account_id);
+CREATE INDEX IF NOT EXISTS idx_vendors_purchase_tax_account ON vendors (purchase_tax_account_id);
+CREATE INDEX IF NOT EXISTS idx_vendors_default_expense_account1 ON vendors (default_expense_account1_id);
+CREATE INDEX IF NOT EXISTS idx_vendors_default_expense_account2 ON vendors (default_expense_account2_id);
+CREATE INDEX IF NOT EXISTS idx_vendors_default_expense_account3 ON vendors (default_expense_account3_id);
 
 CREATE TABLE IF NOT EXISTS bills (
 
@@ -763,6 +840,83 @@ CREATE TABLE IF NOT EXISTS transfers (
     CONSTRAINT fk_transfers_journal FOREIGN KEY (journal_id) REFERENCES general_journals (id)
 );
 CREATE INDEX IF NOT EXISTS idx_transfers_company ON transfers (company_id);
+
+CREATE TABLE IF NOT EXISTS investment_institutions (
+    id INTEGER NOT NULL,
+    company_id BIGINT NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    account_number VARCHAR(80) NOT NULL,
+    currency VARCHAR(3) NOT NULL,
+    address VARCHAR(1000) NULL,
+    institution_type VARCHAR(24) NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_investment_institutions_company_account UNIQUE (company_id, account_number),
+    CONSTRAINT fk_investment_institutions_company FOREIGN KEY (company_id) REFERENCES companies (id)
+);
+CREATE INDEX IF NOT EXISTS idx_investment_institutions_company ON investment_institutions (company_id);
+
+CREATE TABLE IF NOT EXISTS investment_snapshots (
+    id INTEGER NOT NULL,
+    company_id BIGINT NOT NULL,
+    institution_id BIGINT NOT NULL,
+    snapshot_date DATE NOT NULL,
+    snapshot_source VARCHAR(12) NOT NULL,
+    source_filename VARCHAR(255) NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_investment_snapshots_institution_date
+        UNIQUE (company_id, institution_id, snapshot_date),
+    CONSTRAINT fk_investment_snapshots_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_investment_snapshots_institution FOREIGN KEY (institution_id)
+        REFERENCES investment_institutions (id)
+);
+CREATE INDEX IF NOT EXISTS idx_investment_snapshots_company_date
+    ON investment_snapshots (company_id, snapshot_date);
+
+CREATE TABLE IF NOT EXISTS investment_positions (
+    id INTEGER NOT NULL,
+    snapshot_id BIGINT NOT NULL,
+    symbol VARCHAR(64) NOT NULL,
+    description VARCHAR(255) NOT NULL,
+    quantity DECIMAL(24,8) NOT NULL,
+    average_unit_cost DECIMAL(24,8) NOT NULL,
+    acquisition_value DECIMAL(19,2) NOT NULL,
+    market_price DECIMAL(24,8) NOT NULL,
+    day_change_amount DECIMAL(19,2) NULL,
+    day_change_percent DECIMAL(10,5) NULL,
+    market_value DECIMAL(19,2) NOT NULL,
+    accrued_interest DECIMAL(19,2) NULL,
+    unrealized_gain DECIMAL(19,2) NULL,
+    unrealized_gain_percent DECIMAL(10,5) NULL,
+    borrowing_value DECIMAL(19,2) NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_investment_positions_snapshot_symbol UNIQUE (snapshot_id, symbol),
+    CONSTRAINT fk_investment_positions_snapshot FOREIGN KEY (snapshot_id)
+        REFERENCES investment_snapshots (id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_investment_positions_snapshot ON investment_positions (snapshot_id);
+
+CREATE TABLE IF NOT EXISTS investment_transfers (
+    id INTEGER NOT NULL,
+    company_id BIGINT NOT NULL,
+    from_institution_id BIGINT NOT NULL,
+    to_institution_id BIGINT NOT NULL,
+    amount DECIMAL(19,2) NOT NULL,
+    transfer_date DATE NOT NULL,
+    symbol VARCHAR(64) NULL,
+    quantity DECIMAL(24,8) NULL,
+    notes VARCHAR(1000) NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_investment_transfers_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_investment_transfers_from FOREIGN KEY (from_institution_id)
+        REFERENCES investment_institutions (id),
+    CONSTRAINT fk_investment_transfers_to FOREIGN KEY (to_institution_id)
+        REFERENCES investment_institutions (id)
+);
+CREATE INDEX IF NOT EXISTS idx_investment_transfers_company_date
+    ON investment_transfers (company_id, transfer_date);
 
 CREATE TABLE IF NOT EXISTS document_attachments (
 

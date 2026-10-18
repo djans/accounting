@@ -2,6 +2,9 @@ package com.cogitosum.entity;
 
 import jakarta.persistence.*;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
+
 import java.time.LocalDateTime;
 
 @Entity
@@ -45,7 +48,7 @@ public class Company {
 
     private String qstNumber;
 
-    @Lob
+    @JdbcTypeCode(SqlTypes.VARBINARY)
     @Column(name = "logo_data")
     @JsonIgnore
     private byte[] logoData;

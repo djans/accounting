@@ -12,8 +12,10 @@
             <div class="portal-card">
                 <div class="portal-card-header d-flex justify-content-between align-items-center mb-4">
                     <h3 class="portal-card-title mb-0">Comptes du Grand Livre</h3>
-                    <a th:href="@{/accounts/new}" class="btn-portal">
-                        <i class="bi bi-plus-lg"></i> Nouveau Compte
+                    <a th:href="@{/accounts/new}" class="btn-portal btn-icon-action btn-icon-save"
+                       data-bs-toggle="tooltip" data-bs-placement="top"
+                       th:title="#{form.newAccount}" th:attr="aria-label=#{form.newAccount}">
+                        <i class="bi bi-plus-lg" aria-hidden="true"></i>
                     </a>
                 </div>
 
@@ -45,7 +47,7 @@
                             <th th:text="#{table.type}">Type</th>
                             <th th:text="#{table.detailCategory}">Détail / Catégorie</th>
                             <th th:text="#{table.currency}">Devise</th>
-                            <th th:text="#{accounts.endingBalance}">Solde final</th>
+                            <th class="text-end" th:text="#{accounts.endingBalance}">Solde final</th>
                             <th th:text="#{table.status}">Statut</th>
                             <th class="text-end" th:text="#{table.actions}">Actions</th>
                         </tr>
@@ -108,6 +110,13 @@
         </section>
     </main>
 </div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+</script>
 <script th:if="${not #lists.isEmpty(accounts)}">
     const accountTypeFilter = document.getElementById('accountTypeFilter');
     const accountSearch = document.getElementById('accountSearch');

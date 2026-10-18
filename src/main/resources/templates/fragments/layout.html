@@ -181,6 +181,16 @@
         <a th:href="@{/bills}" class="nav-link" th:classappend="${active=='bills'} ? ' active'"><i class="bi bi-receipt-cutoff nav-icon"></i> <span th:text="#{nav.bills}">Purchase Invoices</span></a>
     </div>
 
+    <!-- Investments -->
+    <div class="nav-section collapsed" data-section="investments">
+        <button class="section-toggle" data-section="investments"><span th:text="#{nav.section.investments}">Investments</span> <i class="bi bi-chevron-down"></i></button>
+    </div>
+    <div class="nav-group">
+        <a th:href="@{/investments}" class="nav-link" th:classappend="${active=='investments'} ? ' active'"><i class="bi bi-graph-up-arrow nav-icon"></i> <span th:text="#{nav.investmentDashboard}">Investment dashboard</span></a>
+        <a th:href="@{/investments/institutions}" class="nav-link" th:classappend="${active=='investment-institutions'} ? ' active'"><i class="bi bi-bank nav-icon"></i> <span th:text="#{nav.investmentInstitutions}">Financial institutions</span></a>
+        <a th:href="@{/investments/positions}" class="nav-link" th:classappend="${active=='investment-positions'} ? ' active'"><i class="bi bi-bar-chart-line nav-icon"></i> <span th:text="#{nav.investmentPositions}">Positions and transfers</span></a>
+    </div>
+
     <!-- Accounting -->
     <div class="nav-section collapsed" data-section="accounting">
         <button class="section-toggle" data-section="accounting"><span th:text="#{nav.section.accounting}">Accounting</span> <i class="bi bi-chevron-down"></i></button>

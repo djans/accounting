@@ -9,6 +9,9 @@
         <section class="portal-content">
             <div class="portal-card">
                 <h3 class="portal-card-title">Account Balances</h3>
+                <p class="text-muted small" th:text="#{ledger.dashboardBalance}">
+                    Balances match the current posted general ledger totals shown on the dashboard.
+                </p>
                 <div th:if="${#lists.isEmpty(ledgers)}" class="empty-state">
                     The General Ledger is empty. Create accounts under
                     <a th:href="@{/accounts}">Chart of Accounts</a>, then post journals to populate balances.
@@ -51,11 +54,16 @@
                             th:text="${#numbers.formatCurrency(gl.debitBalance)}">$0</td>
                         <td class="num" data-total-key="credits" th:attr="data-total-value=${gl.creditBalance}"
                             th:text="${#numbers.formatCurrency(gl.creditBalance)}">$0</td>
-                        <td class="num" data-total-key="balance" th:attr="data-total-value=${gl.balance}"
-                            th:text="${#numbers.formatCurrency(gl.balance)}">$0</td>
-                        <td th:text="${gl.lastUpdated}">—</td>
-                        <td><a class="btn-portal btn-ghost btn-sm" th:href="@{/ledger/{id}/edit(id=${gl.id})}"
-                               th:text="#{ledger.viewAccount}">View Account</a></td>
+                        <td class="num" data-total-key="balance"
+                            th:attr="data-total-value=${ledgerBalances[gl.account.id]}"
+                            th:text="${#numbers.formatCurrency(ledgerBalances[gl.account.id])}">$0</td>
+                        <td th:text="${gl.lastUpdated != null ? #temporals.format(gl.lastUpdated, 'yyyy-MM-dd') : '—'}">—</td>
+                        <td><a class="btn-portal btn-icon-action btn-icon-edit"
+                               th:href="@{/ledger/{id}/edit(id=${gl.id})}"
+                               data-bs-toggle="tooltip" data-bs-placement="top"
+                               th:title="#{ledger.viewAccount}" th:attr="aria-label=#{ledger.viewAccount}">
+                            <i class="bi bi-eye" aria-hidden="true"></i>
+                        </a></td>
                     </tr>
                     </tbody>
                     <tfoot>
@@ -74,6 +82,13 @@
         </section>
     </main>
 </div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+</script>
 <script th:if="${not #lists.isEmpty(ledgers)}">
     const ledgerTypeFilter = document.getElementById('ledgerTypeFilter');
     const ledgerSearch = document.getElementById('ledgerSearch');

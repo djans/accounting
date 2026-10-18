@@ -53,7 +53,7 @@
                                  th:text="${#messages.msg('transfers.voidReason') + ': ' + transfer.voidReason}">Reason</div>
                             <div th:if="${transfer.voidedAt != null}" class="text-muted small">
                                 <span th:text="#{transfers.reversedAt}">Reversed on</span>
-                                <span th:text="${transfer.voidedAt}">2026-01-01T00:00</span>
+                                <span th:text="${#temporals.format(transfer.voidedAt, 'yyyy-MM-dd')}">2026-01-01</span>
                             </div>
                         </td>
                         <td class="transfer-actions">

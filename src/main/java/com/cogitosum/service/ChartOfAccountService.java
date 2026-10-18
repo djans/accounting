@@ -2,12 +2,18 @@ package com.cogitosum.service;
 
 import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.AccountType;
+import com.cogitosum.entity.JournalStatus;
 import com.cogitosum.repository.ChartOfAccountRepository;
+import com.cogitosum.repository.JournalEntryRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -18,6 +24,9 @@ public class ChartOfAccountService {
 
     @Autowired
     private GeneralLedgerService generalLedgerService;
+
+    @Autowired
+    private JournalEntryRepository journalEntryRepository;
 
     @Autowired
     private CurrentCompanyContext companyContext;
@@ -82,6 +91,34 @@ public class ChartOfAccountService {
 
     public List<ChartOfAccount> getAllAccounts() {
         return chartOfAccountRepository.findAllByCompanyIdOrderByAccountNumberAsc(companyContext.requireCompanyId());
+    }
+
+    /**
+     * Natural-side balance of each account on a given date: the configured opening balance
+     * (when it is dated on or before that date) plus posted journal activity and reversals after it.
+     */
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> getBalancesAsOf(List<ChartOfAccount> accounts, LocalDate asOf) {
+        Map<Long, BigDecimal[]> totals = new HashMap<>();
+        for (Object[] row : journalEntryRepository.sumLedgerDebitCreditByAccountThroughDate(
+                companyContext.requireCompanyId(),
+                List.of(JournalStatus.POSTED, JournalStatus.REVERSED), asOf)) {
+            totals.put((Long) row[0], new BigDecimal[]{(BigDecimal) row[1], (BigDecimal) row[2]});
+        }
+        Map<Long, BigDecimal> balances = new HashMap<>();
+        for (ChartOfAccount account : accounts) {
+            BigDecimal opening = account.getOpeningBalance() == null
+                    || (account.getOpeningBalanceDate() != null && account.getOpeningBalanceDate().isAfter(asOf))
+                    ? BigDecimal.ZERO
+                    : account.getOpeningBalance();
+            BigDecimal[] sums = totals.getOrDefault(account.getId(), new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            BigDecimal activity = switch (account.getAccountType()) {
+                case ASSET, EXPENSE, CONTRA_LIABILITY -> sums[0].subtract(sums[1]);
+                case LIABILITY, EQUITY, REVENUE, CONTRA_ASSET -> sums[1].subtract(sums[0]);
+            };
+            balances.put(account.getId(), opening.add(activity));
+        }
+        return balances;
     }
 
     @Transactional

@@ -15,18 +15,19 @@ import javax.sql.DataSource;
 import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.Types;
 import java.sql.Timestamp;
-import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -52,19 +53,93 @@ public class DatabaseBackupService {
 
     @Transactional(readOnly = true)
     public byte[] exportDatabase() throws IOException {
+        Map<String, String> sourceToExportedNames = new LinkedHashMap<>();
+        for (String table : getTableNames()) {
+            sourceToExportedNames.put(table, table);
+        }
+        return exportTables(sourceToExportedNames);
+    }
+
+    public Set<String> getSourceTableNames() {
+        return new LinkedHashSet<>(getTableNames());
+    }
+
+    @Transactional(readOnly = true)
+    public MigrationExport exportDatabaseForMigration(DataSource targetDataSource) throws IOException {
+        Map<String, String> targetNamesByNormalizedName = new java.util.HashMap<>();
+        for (String table : getTableNames(targetDataSource)) {
+            targetNamesByNormalizedName.putIfAbsent(table.toLowerCase(Locale.ROOT), table);
+        }
+
+        Map<String, String> sourceToTargetNames = new LinkedHashMap<>();
+        Map<String, Map<String, String>> sourceToTargetColumns = new java.util.HashMap<>();
+        List<String> skippedTables = new ArrayList<>();
+        List<String> skippedColumns = new ArrayList<>();
+        for (String sourceTable : getTableNames()) {
+            String targetTable = targetNamesByNormalizedName.get(sourceTable.toLowerCase(Locale.ROOT));
+            if (targetTable == null) {
+                skippedTables.add(sourceTable);
+                continue;
+            }
+
+            Map<String, String> targetColumnsByNormalizedName = new java.util.HashMap<>();
+            for (String column : getColumnTypes(targetDataSource, targetTable).keySet()) {
+                targetColumnsByNormalizedName.putIfAbsent(column.toLowerCase(Locale.ROOT), column);
+            }
+            Map<String, String> sourceColumnsToTargetNames = new LinkedHashMap<>();
+            List<String> sourceColumns = getColumnTypes(dataSource, sourceTable).keySet().stream()
+                    .sorted(String.CASE_INSENSITIVE_ORDER)
+                    .toList();
+            for (String sourceColumn : sourceColumns) {
+                String targetColumn = targetColumnsByNormalizedName.get(sourceColumn.toLowerCase(Locale.ROOT));
+                if (targetColumn == null) {
+                    skippedColumns.add(targetTable + "." + sourceColumn);
+                } else {
+                    sourceColumnsToTargetNames.put(sourceColumn.toLowerCase(Locale.ROOT), targetColumn);
+                }
+            }
+            if (sourceColumnsToTargetNames.isEmpty()) {
+                skippedTables.add(sourceTable);
+                continue;
+            }
+            sourceToTargetNames.put(sourceTable, targetTable);
+            sourceToTargetColumns.put(sourceTable, sourceColumnsToTargetNames);
+        }
+        return new MigrationExport(
+                exportTables(sourceToTargetNames, sourceToTargetColumns),
+                new ArrayList<>(sourceToTargetNames.values()),
+                skippedTables,
+                skippedColumns);
+    }
+
+    private byte[] exportTables(Map<String, String> sourceToExportedNames) throws IOException {
+        return exportTables(sourceToExportedNames, Map.of());
+    }
+
+    private byte[] exportTables(Map<String, String> sourceToExportedNames,
+                                Map<String, Map<String, String>> sourceToTargetColumns) throws IOException {
         ObjectNode backup = objectMapper.createObjectNode();
         backup.put("format", "cogitosum-accounting-backup");
         backup.put("version", 1);
         backup.put("createdAt", java.time.Instant.now().toString());
 
         ArrayNode tables = backup.putArray("tables");
-        for (String table : getTableNames()) {
+        for (Map.Entry<String, String> entry : sourceToExportedNames.entrySet()) {
+            String sourceTable = entry.getKey();
             ObjectNode tableNode = tables.addObject();
-            tableNode.put("name", table);
+            tableNode.put("name", entry.getValue());
             ArrayNode rows = tableNode.putArray("rows");
-            jdbcTemplate.queryForList("SELECT * FROM " + quote(dataSource, table)).forEach(row -> {
+            Map<String, String> columnNames = sourceToTargetColumns.get(sourceTable);
+            jdbcTemplate.queryForList("SELECT * FROM " + quote(dataSource, sourceTable)).forEach(row -> {
                 ObjectNode rowNode = rows.addObject();
-                row.forEach((column, value) -> rowNode.set(column, objectMapper.valueToTree(value)));
+                row.forEach((column, value) -> {
+                    String exportedColumn = columnNames == null
+                            ? column
+                            : columnNames.get(column.toLowerCase(Locale.ROOT));
+                    if (exportedColumn != null) {
+                        rowNode.set(exportedColumn, objectMapper.valueToTree(value));
+                    }
+                });
             });
         }
         return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(backup);
@@ -209,6 +284,26 @@ public class DatabaseBackupService {
 
     private Object toJdbcValue(JsonNode value, SqlColumnType columnType) {
         if (value == null || value.isNull()) return null;
+        if (columnType != null && isTimestampType(columnType)) {
+            return toTimestamp(value);
+        }
+        if (columnType != null && isDateType(columnType)) {
+            try {
+                LocalDate date;
+                if (value.isNumber()) {
+                    date = Instant.ofEpochMilli(value.longValue())
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate();
+                } else {
+                    String text = value.asText().trim();
+                    date = LocalDate.parse(text.substring(0, 10));
+                }
+                return Date.valueOf(date);
+            } catch (RuntimeException exception) {
+                throw new IllegalArgumentException(
+                        "Invalid date value for SQL column type " + columnType.typeName(), exception);
+            }
+        }
         if (value.isBoolean()) return value.booleanValue();
         if (value.isIntegralNumber()) return value.longValue();
         if (value.isFloatingPointNumber()) return value.decimalValue();
@@ -229,12 +324,6 @@ public class DatabaseBackupService {
                 }
                 return false;
             }
-            if (sqlType == Types.DATE) {
-                return Date.valueOf(LocalDate.parse(text.substring(0, 10)));
-            }
-            if (sqlType == Types.TIMESTAMP || sqlType == Types.TIMESTAMP_WITH_TIMEZONE) {
-                return Timestamp.from(parseInstant(text));
-            }
             if (sqlType == Types.TIME || sqlType == Types.TIME_WITH_TIMEZONE) {
                 return java.sql.Time.valueOf(text.substring(0, 8));
             }
@@ -251,14 +340,38 @@ public class DatabaseBackupService {
         return text;
     }
 
-    private Instant parseInstant(String text) {
+    private boolean isDateType(SqlColumnType columnType) {
+        return columnType.jdbcType() == Types.DATE
+                || "DATE".equalsIgnoreCase(columnType.typeName());
+    }
+
+    private boolean isTimestampType(SqlColumnType columnType) {
+        String typeName = columnType.typeName() == null
+                ? ""
+                : columnType.typeName().toUpperCase(Locale.ROOT);
+        return columnType.jdbcType() == Types.TIMESTAMP
+                || columnType.jdbcType() == Types.TIMESTAMP_WITH_TIMEZONE
+                || typeName.contains("DATETIME")
+                || typeName.contains("TIMESTAMP");
+    }
+
+    private Timestamp toTimestamp(JsonNode value) {
+        if (value.isIntegralNumber() || value.isFloatingPointNumber()) {
+            return Timestamp.from(Instant.ofEpochMilli(value.longValue()));
+        }
+
+        String text = value.asText().trim();
         try {
-            return Instant.parse(text);
+            return Timestamp.from(Instant.parse(text));
         } catch (java.time.format.DateTimeParseException ignored) {
             try {
-                return OffsetDateTime.parse(text).toInstant();
+                return Timestamp.from(OffsetDateTime.parse(text).toInstant());
             } catch (java.time.format.DateTimeParseException ignoredAgain) {
-                return LocalDateTime.parse(text).toInstant(ZoneOffset.UTC);
+                try {
+                    return Timestamp.valueOf(LocalDateTime.parse(text.replace(' ', 'T')));
+                } catch (java.time.format.DateTimeParseException invalidTimestamp) {
+                    throw new IllegalArgumentException("Invalid timestamp value: " + text, invalidTimestamp);
+                }
             }
         }
     }
@@ -302,6 +415,24 @@ public class DatabaseBackupService {
             }
         } else {
             throw new IllegalStateException("Database backup is not supported for " + product);
+        }
+    }
+
+    public record MigrationExport(
+            byte[] content,
+            List<String> exportedTables,
+            List<String> skippedTables,
+            List<String> skippedColumns) {
+        public MigrationExport {
+            content = content.clone();
+            exportedTables = List.copyOf(exportedTables);
+            skippedTables = List.copyOf(skippedTables);
+            skippedColumns = List.copyOf(skippedColumns);
+        }
+
+        @Override
+        public byte[] content() {
+            return content.clone();
         }
     }
 }

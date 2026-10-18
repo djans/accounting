@@ -44,6 +44,9 @@ Before completing a change, verify that both language bundles still contain the 
 - Keep `src/main/resources/schema.sql` (MySQL) and `src/main/resources/schema-sqlite.sql` (SQLite) synchronized with every persistent schema change and the JPA entities. These files initialize fresh database instances and are used when resetting a database.
 - In this multi-company application, adding a company to an existing database adds company data; it does not require rerunning either schema file. Use the schema files when that company has a separate, newly initialized database.
 - For existing installations, also add and register a forward-only, database-compatible schema migration. The fresh-install schema files do not replace migrations.
+- For every change affecting persistence, backup/restore, or database-engine migration, explicitly assess its impact on the MySQL ↔ SQLite migration path attempted here. Preserve data in both directions and test both MySQL → SQLite and SQLite → MySQL when affected, including SQLite `DATE` imports/exports and date-range predicates; success in one direction does not establish the reverse path.
+- When removing or renaming an application-owned table or column, explicitly handle the obsolete object in the forward migration: preserve or transform required data first, then drop the old table or column using SQL or equivalent dialect-specific migration code. Also remove it from both fresh-install schema files; absence from a `CREATE` script does not remove it from an existing database.
+- Set `requiresBackup` for removals that discard or reinterpret data, and test that obsolete tables and columns are removed on both MySQL and SQLite. Do not drop unfamiliar or custom database objects merely because they are absent from the current schema.
 - Update schema and migration tests and the relevant schema-version documentation in the same change.
 
 ## Initial-data migration packages
