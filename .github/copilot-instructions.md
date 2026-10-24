@@ -18,6 +18,11 @@
 
 Before completing a change, verify that both language bundles still contain the keys used by modified templates.
 
+## Number and date display
+
+- Display numeric values in tables with exactly two decimal places; do not show additional fractional digits.
+- Display dates without hours, minutes, seconds, or milliseconds. Date-only values must never include a time component.
+
 ## Canadian accounting and tax
 
 - Treat Canadian accounting and tax rules as the default for accounting features; preserve double-entry bookkeeping and distinguish draft documents from issued and posted documents.

@@ -6,6 +6,9 @@ import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+import java.sql.Statement;
 import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.List;
@@ -110,12 +113,26 @@ public class UserShortIdService {
 
     private boolean hasColumn(String columnName) {
         return jdbcTemplate.execute((ConnectionCallback<Boolean>) connection -> {
-            try (var columns = connection.getMetaData().getColumns(
-                    connection.getCatalog(), null, "%", "%")) {
-                while (columns.next()) {
-                    if ("app_users".equalsIgnoreCase(columns.getString("TABLE_NAME"))
-                            && columnName.equalsIgnoreCase(columns.getString("COLUMN_NAME"))) {
-                        return true;
+            DatabaseMetaData metadata = connection.getMetaData();
+            if (metadata.getDatabaseProductName().toLowerCase(Locale.ROOT).contains("sqlite")) {
+                try (Statement statement = connection.createStatement();
+                     ResultSet columns = statement.executeQuery("PRAGMA table_info(\"app_users\")")) {
+                    while (columns.next()) {
+                        if (columnName.equalsIgnoreCase(columns.getString("name"))) {
+                            return true;
+                        }
+                    }
+                }
+            } else {
+                for (String tablePattern : new String[]{"app_users", "APP_USERS"}) {
+                    try (ResultSet columns = metadata.getColumns(connection.getCatalog(), null,
+                            tablePattern, "%")) {
+                        while (columns.next()) {
+                            if ("app_users".equalsIgnoreCase(columns.getString("TABLE_NAME"))
+                                    && columnName.equalsIgnoreCase(columns.getString("COLUMN_NAME"))) {
+                                return true;
+                            }
+                        }
                     }
                 }
             }

@@ -6,6 +6,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Component;
 
+import java.sql.DatabaseMetaData;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.Locale;
+
 @Component
 @Order(2)
 public class CompanyMembershipMigration implements CommandLineRunner {
@@ -21,12 +26,28 @@ public class CompanyMembershipMigration implements CommandLineRunner {
         // Backfill legacy databases once, while the new membership table is empty.
         // Repeating it after revocations would silently restore a user's old access.
         boolean hasRoleColumn = jdbcTemplate.execute((ConnectionCallback<Boolean>) connection -> {
-            try (var columns = connection.getMetaData().getColumns(
-                    connection.getCatalog(), null, "%", "%")) {
-                while (columns.next()) {
-                    if ("user_company_memberships".equalsIgnoreCase(columns.getString("TABLE_NAME"))
-                            && "role".equalsIgnoreCase(columns.getString("COLUMN_NAME"))) {
-                        return true;
+            DatabaseMetaData metadata = connection.getMetaData();
+            if (metadata.getDatabaseProductName().toLowerCase(Locale.ROOT).contains("sqlite")) {
+                try (Statement statement = connection.createStatement();
+                     ResultSet columns = statement.executeQuery(
+                             "PRAGMA table_info(\"user_company_memberships\")")) {
+                    while (columns.next()) {
+                        if ("role".equalsIgnoreCase(columns.getString("name"))) {
+                            return true;
+                        }
+                    }
+                }
+            } else {
+                for (String tablePattern : new String[]{"user_company_memberships",
+                        "USER_COMPANY_MEMBERSHIPS"}) {
+                    try (ResultSet columns = metadata.getColumns(connection.getCatalog(), null,
+                            tablePattern, "%")) {
+                        while (columns.next()) {
+                            if ("user_company_memberships".equalsIgnoreCase(columns.getString("TABLE_NAME"))
+                                    && "role".equalsIgnoreCase(columns.getString("COLUMN_NAME"))) {
+                                return true;
+                            }
+                        }
                     }
                 }
             }
