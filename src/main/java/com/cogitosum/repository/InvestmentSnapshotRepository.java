@@ -20,17 +20,6 @@ public interface InvestmentSnapshotRepository extends JpaRepository<InvestmentSn
     List<InvestmentSnapshot> findAllForCompanyWithPositions(@Param("companyId") Long companyId);
 
     @Query("""
-            select distinct snapshot
-            from InvestmentSnapshot snapshot
-            left join fetch snapshot.positions
-            where snapshot.company.id = :companyId
-              and snapshot.institution.id = :institutionId
-            order by snapshot.snapshotDate asc, snapshot.id asc
-            """)
-    List<InvestmentSnapshot> findForInstitutionWithPositions(
-            @Param("companyId") Long companyId, @Param("institutionId") Long institutionId);
-
-    @Query("""
             select count(snapshot) > 0
             from InvestmentSnapshot snapshot
             where snapshot.company.id = :companyId

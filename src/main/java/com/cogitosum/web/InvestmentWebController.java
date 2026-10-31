@@ -3,7 +3,7 @@ package com.cogitosum.web;
 import com.cogitosum.entity.InvestmentInstitution;
 import com.cogitosum.entity.InvestmentInstitutionType;
 import com.cogitosum.service.InvestmentService;
-import com.cogitosum.service.InvestmentService.ChartPoint;
+
 import com.cogitosum.service.InvestmentService.CurrentPosition;
 import com.cogitosum.service.InvestmentService.HistoryData;
 import com.cogitosum.service.InvestmentService.PositionInput;

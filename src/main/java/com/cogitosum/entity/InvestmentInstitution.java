@@ -1,6 +1,8 @@
 package com.cogitosum.entity;
 
 import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.time.LocalDateTime;
 
@@ -11,6 +13,8 @@ import java.time.LocalDateTime;
                 columnNames = {"company_id", "account_number"}))
 public class InvestmentInstitution implements CompanyOwned {
 
+    @Setter
+    @Getter
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -19,22 +23,33 @@ public class InvestmentInstitution implements CompanyOwned {
     @JoinColumn(name = "company_id", nullable = false, updatable = false)
     private Company company;
 
+    @Setter
+    @Getter
     @Column(nullable = false, length = 160)
     private String name;
 
+    @Setter
+    @Getter
     @Column(name = "account_number", nullable = false, length = 80)
     private String accountNumber;
 
+    @Setter
+    @Getter
     @Column(nullable = false, length = 3)
     private String currency;
 
+    @Setter
+    @Getter
     @Column(length = 1000)
     private String address;
 
+    @Setter
+    @Getter
     @Enumerated(EnumType.STRING)
     @Column(name = "institution_type", nullable = false, length = 24)
     private InvestmentInstitutionType type;
 
+    @Getter
     @Column(nullable = false)
     private LocalDateTime createdAt;
 
@@ -43,21 +58,9 @@ public class InvestmentInstitution implements CompanyOwned {
         createdAt = LocalDateTime.now();
     }
 
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
     @Override
     public Company getCompany() { return company; }
     @Override
     public void setCompany(Company company) { this.company = company; }
-    public String getName() { return name; }
-    public void setName(String name) { this.name = name; }
-    public String getAccountNumber() { return accountNumber; }
-    public void setAccountNumber(String accountNumber) { this.accountNumber = accountNumber; }
-    public String getCurrency() { return currency; }
-    public void setCurrency(String currency) { this.currency = currency; }
-    public String getAddress() { return address; }
-    public void setAddress(String address) { this.address = address; }
-    public InvestmentInstitutionType getType() { return type; }
-    public void setType(InvestmentInstitutionType type) { this.type = type; }
-    public LocalDateTime getCreatedAt() { return createdAt; }
+
 }
