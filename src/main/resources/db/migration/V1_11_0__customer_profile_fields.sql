@@ -1,0 +1,1 @@
+-- Applied by DatabaseSchemaVersionService with retry-safe, driver-compatible column additions.

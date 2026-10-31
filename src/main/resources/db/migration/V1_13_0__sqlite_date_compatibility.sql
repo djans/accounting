@@ -1,0 +1,1 @@
+-- Applied by DatabaseSchemaVersionService to normalize SQLite DATE text for JDBC and Hibernate.

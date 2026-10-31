@@ -1,0 +1,1 @@
+-- Applied by DatabaseSchemaVersionService with retry-safe schema additions and SQLite DATE normalization.

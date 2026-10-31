@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head(#{investment.institutions.title})}"></head>
+<body>
+<div class="portal-shell">
+    <div th:replace="~{fragments/layout :: sidebar(${active})}"></div>
+    <main class="portal-main">
+        <div th:replace="~{fragments/layout :: topbar(#{investment.institutions.title})}"></div>
+        <section class="portal-content">
+            <div th:replace="~{fragments/layout :: flash}"></div>
+
+            <div class="portal-card">
+                <h3 class="portal-card-title" th:text="#{investment.institutions.configured}">Investment accounts</h3>
+                <div class="table-responsive">
+                    <table class="table-portal">
+                        <thead>
+                        <tr>
+                            <th th:text="#{investment.institution.name}">Institution</th>
+                            <th th:text="#{investment.institution.accountNumber}">Account number</th>
+                            <th th:text="#{investment.institution.currency}">Currency</th>
+                            <th th:text="#{investment.institution.type}">Type</th>
+                            <th th:text="#{investment.institution.address}">Address</th>
+                            <th></th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="item : ${institutions}">
+                            <td th:text="${item.name}">Institution</td>
+                            <td th:text="${item.accountNumber}">Account</td>
+                            <td th:text="${item.currency}">CAD</td>
+                            <td th:text="${#messages.msg('investment.institution.type.' + item.type.name())}">Brokerage</td>
+                            <td th:text="${item.address == null ? '—' : item.address}">Address</td>
+                            <td class="text-end">
+                                <a th:href="@{/investments/institutions(edit=${item.id})}"
+                                   class="btn-portal btn-ghost btn-sm text-primary"
+                                   data-bs-toggle="tooltip" data-bs-placement="top"
+                                   th:title="#{investment.institution.edit}"
+                                   th:attr="aria-label=#{investment.institution.edit}">
+                                    <i class="bi bi-pencil-square"></i>
+                                </a>
+                            </td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(institutions)}">
+                            <td colspan="6" class="text-muted" th:text="#{investment.institutions.none}">No investment accounts yet.</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="portal-card">
+                <h3 class="portal-card-title"
+                    th:text="${editing} ? #{investment.institution.editTitle} : #{investment.institution.newTitle}">
+                    Add investment account
+                </h3>
+                <form th:action="${editing} ? @{/investments/institutions/{id}(id=${institution.id})} : @{/investments/institutions}"
+                      th:object="${institution}" method="post">
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label for="investment-institution-name" th:text="#{investment.institution.name}">Institution</label>
+                            <input id="investment-institution-name" type="text" th:field="*{name}" maxlength="160" required/>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-account-number" th:text="#{investment.institution.accountNumber}">Account number</label>
+                            <input id="investment-account-number" type="text" th:field="*{accountNumber}" maxlength="80" required/>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-currency" th:text="#{investment.institution.currency}">Currency</label>
+                            <input id="investment-currency" type="text" th:field="*{currency}" minlength="3" maxlength="3"
+                                   pattern="[A-Za-z]{3}" placeholder="CAD" required/>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-type" th:text="#{investment.institution.type}">Type</label>
+                            <select id="investment-type" th:field="*{type}" required>
+                                <option value="" th:text="#{investment.institution.type.choose}">Choose a type</option>
+                                <option th:each="type : ${institutionTypes}" th:value="${type}"
+                                        th:text="${#messages.msg('investment.institution.type.' + type.name())}">Brokerage</option>
+                            </select>
+                        </div>
+                        <div class="form-field full">
+                            <label for="investment-address" th:text="#{investment.institution.address}">Address</label>
+                            <textarea id="investment-address" th:field="*{address}" maxlength="1000" rows="2"></textarea>
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn-portal text-success"
+                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                th:title="#{investment.institution.save}"
+                                th:attr="aria-label=#{investment.institution.save}">
+                            <i class="bi bi-check-lg"></i>
+                        </button>
+                        <a th:if="${editing}" th:href="@{/investments/institutions}"
+                           class="btn-portal btn-ghost text-secondary"
+                           data-bs-toggle="tooltip" data-bs-placement="top"
+                           th:title="#{investment.institution.cancel}"
+                           th:attr="aria-label=#{investment.institution.cancel}">
+                            <i class="bi bi-x-lg"></i>
+                        </a>
+                    </div>
+                </form>
+            </div>
+        </section>
+    </main>
+</div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+</script>
+</body>
+</html>

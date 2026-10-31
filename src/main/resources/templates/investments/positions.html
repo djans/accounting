@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head(#{investment.positions.title})}"></head>
+<body>
+<div class="portal-shell">
+    <div th:replace="~{fragments/layout :: sidebar(${active})}"></div>
+    <main class="portal-main">
+        <div th:replace="~{fragments/layout :: topbar(#{investment.positions.title})}"></div>
+        <section class="portal-content">
+            <div th:replace="~{fragments/layout :: flash}"></div>
+            <div class="alert alert-info" role="status" th:text="#{investment.snapshot.notice}">
+                CSV files create dated valuation snapshots, not historical transactions.
+            </div>
+            <div th:if="${#lists.isEmpty(history.institutions())}" class="portal-card">
+                <p th:text="#{investment.positions.needInstitution}">Create an investment account before recording positions.</p>
+                <a th:href="@{/investments/institutions}" th:text="#{investment.nav.institutions}">Institutions</a>
+            </div>
+
+            <div class="portal-card">
+                <h3 class="portal-card-title" th:text="#{investment.positions.currentTitle}">
+                    Current positions from the latest account statements
+                </h3>
+                <div class="table-responsive">
+                    <table class="table-portal">
+                        <thead>
+                        <tr>
+                            <th th:text="#{investment.institution.account}">Investment account</th>
+                            <th th:text="#{investment.positions.asOf}">As of</th>
+                            <th th:text="#{investment.position.symbol}">Symbol</th>
+                            <th th:text="#{investment.position.description}">Description</th>
+                            <th class="text-end" th:text="#{investment.position.quantity}">Quantity</th>
+                            <th class="text-end" th:text="#{investment.position.acquisitionValue}">Acquisition value</th>
+                            <th class="text-end" th:text="#{investment.position.marketPrice}">Market price</th>
+                            <th class="text-end" th:text="#{investment.position.marketValue}">Market value</th>
+                            <th class="text-end" th:text="#{investment.dashboard.unrealizedGain}">Unrealized gain/loss</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="position : ${history.currentPositions()}">
+                            <td th:text="${position.institutionName()} + ' · ' + ${position.accountNumber()}">Account</td>
+                            <td th:text="${#temporals.format(position.snapshotDate(), #locale.language == 'fr' ? 'dd/MM/yyyy' : 'yyyy-MM-dd')}">Date</td>
+                            <td th:text="${position.symbol()}">Symbol</td>
+                            <td th:text="${position.description()}">Description</td>
+                            <td class="text-end"
+                                th:text="${#numbers.formatDecimal(position.quantity(), 1, 'COMMA', 2, 'POINT')}">0.00</td>
+                            <td class="text-end"
+                                th:text="${#numbers.formatDecimal(position.acquisitionValue(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${position.currency()}">0.00</td>
+                            <td class="text-end"
+                                th:text="${#numbers.formatDecimal(position.marketPrice(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${position.currency()}">0.00</td>
+                            <td class="text-end"
+                                th:text="${#numbers.formatDecimal(position.marketValue(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${position.currency()}">0.00</td>
+                            <td class="text-end"
+                                th:text="${#numbers.formatDecimal(position.unrealizedGain(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${position.currency()}">0.00</td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(history.currentPositions())}">
+                            <td colspan="9" class="text-muted" th:text="#{investment.positions.noCurrentPositions}">
+                                Import a CSV statement or enter positions to view current holdings.
+                            </td>
+                        </tr>
+                        <tr th:if="${!#lists.isEmpty(history.currentPositions())}" class="fw-bold">
+                            <td colspan="7" th:text="#{investment.positions.totalMarketValue}">Total market value</td>
+                            <td class="text-end">
+                                <div th:each="total : ${marketValueTotals}"
+                                     th:text="${#numbers.formatDecimal(total.value, 1, 'COMMA', 2, 'POINT')} + ' ' + ${total.key}">
+                                    0.00 CAD
+                                </div>
+                            </td>
+                            <td></td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="portal-card">
+                <h3 id="investment-snapshot-title" class="portal-card-title"
+                    th:text="#{investment.snapshot.manualTitle}"
+                    th:attr="data-position-title=#{investment.snapshot.manualTitle},
+                             data-bank-title=#{investment.snapshot.bankManualTitle}">
+                    Record a valuation snapshot
+                </h3>
+                <form th:action="@{/investments/positions/manual}" method="post" id="investment-snapshot-form"
+                      th:attr="data-manual-action=@{/investments/positions/manual},
+                               data-bank-action=@{/investments/positions/manual-bank}">
+                    <div class="form-grid mb-3">
+                        <div class="form-field">
+                            <label for="manual-institution" th:text="#{investment.institution.account}">Investment account</label>
+                            <select id="manual-institution" name="institutionId" required>
+                                <option value="" th:text="#{investment.institution.choose}">Choose an account</option>
+                                <option th:each="institution : ${history.institutions()}" th:value="${institution.id}"
+                                        th:attr="data-type=${institution.type.name()}"
+                                        th:text="${institution.name + ' · ' + institution.accountNumber + ' (' + institution.currency + ')'}">
+                                    Account
+                                </option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label for="manual-snapshot-date" th:text="#{investment.snapshot.date}">Valuation date</label>
+                            <input id="manual-snapshot-date" name="snapshotDate" type="date" required th:value="${today}"/>
+                        </div>
+                    </div>
+                    <fieldset id="manual-position-fields" class="border-0 p-0 m-0" disabled>
+                        <div class="table-responsive">
+                            <table class="table-portal investment-input-table">
+                                <thead>
+                                <tr>
+                                    <th th:text="#{investment.position.symbol}">Symbol</th>
+                                    <th th:text="#{investment.position.description}">Description</th>
+                                    <th th:text="#{investment.position.quantity}">Quantity</th>
+                                    <th th:text="#{investment.position.averageCost}">Average unit cost</th>
+                                    <th th:text="#{investment.position.acquisitionValue}">Acquisition value</th>
+                                    <th th:text="#{investment.position.marketPrice}">Market price</th>
+                                    <th th:text="#{investment.position.marketValue}">Market value</th>
+                                    <th th:text="#{investment.position.accruedInterest}">Accrued interest</th>
+                                    <th th:text="#{investment.position.dayChange}">Daily change</th>
+                                    <th></th>
+                                </tr>
+                                </thead>
+                                <tbody id="investment-position-rows">
+                                <tr class="investment-position-row">
+                                    <td><input name="symbol" type="text" maxlength="64" required/></td>
+                                    <td><input name="description" type="text" maxlength="255" required/></td>
+                                    <td><input name="quantity" type="number" min="0" step="0.00000001" required/></td>
+                                    <td><input name="averageUnitCost" type="number" min="0" step="0.00000001" required/></td>
+                                    <td><input name="acquisitionValue" type="number" min="0" step="0.01" required/></td>
+                                    <td><input name="marketPrice" type="number" min="0" step="0.00000001" required/></td>
+                                    <td><input name="marketValue" type="number" min="0" step="0.01" required/></td>
+                                    <td><input name="accruedInterest" type="number" min="0" step="0.01"/></td>
+                                    <td><input name="dayChangeAmount" type="number" step="0.01"/></td>
+                                    <td>
+                                        <button type="button" class="btn-portal btn-ghost btn-sm text-danger remove-position"
+                                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                                th:title="#{investment.position.remove}"
+                                                th:attr="aria-label=#{investment.position.remove}">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="form-actions">
+                            <button type="button" id="add-investment-position" class="btn-portal btn-ghost btn-sm text-primary"
+                                    data-bs-toggle="tooltip" data-bs-placement="top"
+                                    th:title="#{investment.position.add}"
+                                    th:attr="aria-label=#{investment.position.add}">
+                                <i class="bi bi-plus-lg"></i>
+                            </button>
+                        </div>
+                    </fieldset>
+                    <div id="manual-bank-fields" class="form-grid" hidden>
+                        <div class="form-field">
+                            <label for="manual-bank-balance" th:text="#{investment.snapshot.bankBalance}">Bank balance</label>
+                            <input id="manual-bank-balance" name="bankBalance" type="number"
+                                   min="0" step="0.01" required disabled/>
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button id="save-investment-snapshot" type="submit" class="btn-portal text-success"
+                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                th:title="#{investment.snapshot.save}"
+                                th:attr="aria-label=#{investment.snapshot.save},
+                                         data-position-title=#{investment.snapshot.save},
+                                         data-bank-title=#{investment.snapshot.bankSave}">
+                            <i class="bi bi-check-lg"></i>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="portal-card">
+                <h3 class="portal-card-title" th:text="#{investment.snapshot.importTitle}">Import a CSV valuation</h3>
+                <p class="text-muted" th:text="#{investment.snapshot.csvHelp}">
+                    The account number and currency in each row must match a configured investment account.
+                </p>
+                <form th:action="@{/investments/positions/import}" method="post" enctype="multipart/form-data">
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label for="csv-snapshot-date" th:text="#{investment.snapshot.date}">Valuation date</label>
+                            <input id="csv-snapshot-date" name="snapshotDate" type="date" required th:value="${today}"/>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-csv-file" th:text="#{investment.snapshot.csvFile}">CSV file</label>
+                            <input id="investment-csv-file" name="file" type="file" accept=".csv,text/csv" required/>
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn-portal text-primary"
+                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                th:title="#{investment.snapshot.import}"
+                                th:attr="aria-label=#{investment.snapshot.import}">
+                            <i class="bi bi-upload"></i>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="portal-card">
+                <h3 class="portal-card-title" th:text="#{investment.transfer.title}">Record an investment transfer</h3>
+                <form th:action="@{/investments/transfers}" method="post">
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label for="transfer-from" th:text="#{investment.transfer.from}">From account</label>
+                            <select id="transfer-from" name="fromInstitutionId" required>
+                                <option value="" th:text="#{investment.institution.choose}">Choose an account</option>
+                                <option th:each="institution : ${history.institutions()}" th:value="${institution.id}"
+                                        th:text="${institution.name + ' · ' + institution.currency}">Account</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label for="transfer-to" th:text="#{investment.transfer.to}">To account</label>
+                            <select id="transfer-to" name="toInstitutionId" required>
+                                <option value="" th:text="#{investment.institution.choose}">Choose an account</option>
+                                <option th:each="institution : ${history.institutions()}" th:value="${institution.id}"
+                                        th:text="${institution.name + ' · ' + institution.currency}">Account</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-transfer-date" th:text="#{investment.transfer.date}">Transfer date</label>
+                            <input id="investment-transfer-date" name="transferDate" type="date" required th:value="${today}"/>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-transfer-amount" th:text="#{investment.transfer.amount}">Transfer value</label>
+                            <input id="investment-transfer-amount" name="amount" type="number" min="0.01" step="0.01" required/>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-transfer-symbol" th:text="#{investment.transfer.symbol}">Security symbol (optional)</label>
+                            <input id="investment-transfer-symbol" name="symbol" type="text" maxlength="64"/>
+                        </div>
+                        <div class="form-field">
+                            <label for="investment-transfer-quantity" th:text="#{investment.transfer.quantity}">Quantity (optional)</label>
+                            <input id="investment-transfer-quantity" name="quantity" type="number" min="0" step="0.00000001"/>
+                        </div>
+                        <div class="form-field full">
+                            <label for="investment-transfer-notes" th:text="#{investment.transfer.notes}">Reference / notes</label>
+                            <input id="investment-transfer-notes" name="notes" type="text" maxlength="1000"/>
+                        </div>
+                    </div>
+                    <div class="form-actions">
+                        <button type="submit" class="btn-portal text-success"
+                                data-bs-toggle="tooltip" data-bs-placement="top"
+                                th:title="#{investment.transfer.save}"
+                                th:attr="aria-label=#{investment.transfer.save}">
+                            <i class="bi bi-arrow-left-right"></i>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="portal-card">
+                <h3 class="portal-card-title" th:text="#{investment.history.title}">Investment history</h3>
+                <div class="table-responsive">
+                    <table class="table-portal">
+                        <thead>
+                        <tr>
+                            <th th:text="#{investment.history.date}">Date</th>
+                            <th th:text="#{investment.history.type}">Type</th>
+                            <th th:text="#{investment.history.description}">Description</th>
+                            <th th:text="#{investment.history.detail}">Detail</th>
+                            <th class="text-end" th:text="#{investment.history.value}">Value</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <th:block th:each="entry : ${history.entries()}">
+                        <tr>
+                            <td th:text="${#temporals.format(entry.date(), #locale.language == 'fr' ? 'dd/MM/yyyy' : 'yyyy-MM-dd')}">Date</td>
+                            <td th:text="${#messages.msg('investment.history.kind.' + entry.type().name())}">Snapshot</td>
+                            <td>
+                                <span th:text="${entry.title()}">Position snapshot</span>
+                                <button th:if="${entry.snapshotId() != null}" type="button"
+                                        class="btn-portal btn-ghost btn-sm text-primary history-snapshot-toggle"
+                                        data-bs-toggle="tooltip" data-bs-placement="top"
+                                        th:title="#{investment.history.viewContents}"
+                                        th:id="|investment-snapshot-toggle-${entry.snapshotId()}|"
+                                        th:attr="aria-label=#{investment.history.viewContents},
+                                                 data-view-title=#{investment.history.viewContents},
+                                                 data-hide-title=#{investment.history.hideContents},
+                                                 aria-controls=|investment-snapshot-contents-${entry.snapshotId()}|"
+                                        aria-expanded="false">
+                                    <i class="bi bi-eye" aria-hidden="true"></i>
+                                </button>
+                            </td>
+                            <td>
+                                <span th:if="${entry.type().name() == 'SNAPSHOT'}"
+                                      th:text="#{investment.history.positionCount(${entry.positionCount()})}">10 positions</span>
+                                <span th:if="${entry.detail() != null and !entry.detail().isBlank()}"
+                                      th:text="${entry.type().name() == 'SNAPSHOT' ? entry.detail() : entry.detail()}">Details</span>
+                            </td>
+                            <td class="text-end" th:text="${#numbers.formatDecimal(entry.amount(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00 CAD</td>
+                        </tr>
+                        <tr th:if="${entry.snapshotId() != null}"
+                            th:id="|investment-snapshot-contents-${entry.snapshotId()}|" hidden>
+                            <td colspan="5">
+                                <div class="table-responsive">
+                                    <table class="table-portal">
+                                        <thead>
+                                        <tr>
+                                            <th th:text="#{investment.position.symbol}">Symbol</th>
+                                            <th th:text="#{investment.position.description}">Description</th>
+                                            <th class="text-end" th:text="#{investment.position.quantity}">Quantity</th>
+                                            <th class="text-end" th:text="#{investment.position.averageCost}">Average unit cost</th>
+                                            <th class="text-end" th:text="#{investment.position.acquisitionValue}">Acquisition value</th>
+                                            <th class="text-end" th:text="#{investment.position.marketPrice}">Market price</th>
+                                            <th class="text-end" th:text="#{investment.position.dayChange}">Daily change</th>
+                                            <th class="text-end" th:text="#{investment.position.dayChangePercent}">Daily change %</th>
+                                            <th class="text-end" th:text="#{investment.position.marketValue}">Market value</th>
+                                            <th class="text-end" th:text="#{investment.position.accruedInterest}">Accrued interest</th>
+                                            <th class="text-end" th:text="#{investment.dashboard.unrealizedGain}">Unrealized gain/loss</th>
+                                            <th class="text-end" th:text="#{investment.position.unrealizedGainPercent}">Unrealized gain/loss %</th>
+                                            <th class="text-end" th:text="#{investment.position.borrowingValue}">Borrowing value</th>
+                                        </tr>
+                                        </thead>
+                                        <tbody>
+                                        <tr th:each="position : ${entry.positions()}">
+                                            <td th:text="${position.symbol()}">ABC</td>
+                                            <td th:text="${position.description()}">Security</td>
+                                            <td class="text-end"
+                                                th:text="${#numbers.formatDecimal(position.quantity(), 1, 'COMMA', 2, 'POINT')}">0.00</td>
+                                            <td class="text-end"
+                                                th:text="${#numbers.formatDecimal(position.averageUnitCost(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</td>
+                                            <td class="text-end"
+                                                th:text="${#numbers.formatDecimal(position.acquisitionValue(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</td>
+                                            <td class="text-end"
+                                                th:text="${#numbers.formatDecimal(position.marketPrice(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</td>
+                                            <td class="text-end">
+                                                <span th:if="${position.dayChangeAmount() != null}"
+                                                      th:text="${#numbers.formatDecimal(position.dayChangeAmount(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</span>
+                                            </td>
+                                            <td class="text-end">
+                                                <span th:if="${position.dayChangePercent() != null}"
+                                                      th:text="${#numbers.formatDecimal(position.dayChangePercent(), 1, 'COMMA', 2, 'POINT')} + '%'">0.00%</span>
+                                            </td>
+                                            <td class="text-end"
+                                                th:text="${#numbers.formatDecimal(position.marketValue(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</td>
+                                            <td class="text-end">
+                                                <span th:if="${position.accruedInterest() != null}"
+                                                      th:text="${#numbers.formatDecimal(position.accruedInterest(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</span>
+                                            </td>
+                                            <td class="text-end">
+                                                <span th:if="${position.unrealizedGain() != null}"
+                                                      th:text="${#numbers.formatDecimal(position.unrealizedGain(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</span>
+                                            </td>
+                                            <td class="text-end">
+                                                <span th:if="${position.unrealizedGainPercent() != null}"
+                                                      th:text="${#numbers.formatDecimal(position.unrealizedGainPercent(), 1, 'COMMA', 2, 'POINT')} + '%'">0.00%</span>
+                                            </td>
+                                            <td class="text-end">
+                                                <span th:if="${position.borrowingValue() != null}"
+                                                      th:text="${#numbers.formatDecimal(position.borrowingValue(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${entry.currency()}">0.00</span>
+                                            </td>
+                                        </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </td>
+                        </tr>
+                        </th:block>
+                        <tr th:if="${#lists.isEmpty(history.entries())}">
+                            <td colspan="5" class="text-muted" th:text="#{investment.history.none}">No investment history yet.</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+</div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+    const positionRows = document.getElementById('investment-position-rows');
+    const addPosition = document.getElementById('add-investment-position');
+    const snapshotForm = document.getElementById('investment-snapshot-form');
+    const institutionSelect = document.getElementById('manual-institution');
+    const positionFields = document.getElementById('manual-position-fields');
+    const bankFields = document.getElementById('manual-bank-fields');
+    const bankBalance = document.getElementById('manual-bank-balance');
+    const snapshotTitle = document.getElementById('investment-snapshot-title');
+    const snapshotSave = document.getElementById('save-investment-snapshot');
+    if (snapshotForm && institutionSelect && positionFields && bankFields && bankBalance
+            && snapshotTitle && snapshotSave) {
+        const updateSnapshotForm = function () {
+            const selected = institutionSelect.options[institutionSelect.selectedIndex];
+            const isBank = selected && selected.dataset.type === 'BANK';
+            positionFields.disabled = !institutionSelect.value || isBank;
+            bankFields.hidden = !isBank;
+            bankBalance.disabled = !isBank;
+            bankBalance.required = Boolean(isBank);
+            snapshotForm.action = isBank ? snapshotForm.dataset.bankAction : snapshotForm.dataset.manualAction;
+            snapshotTitle.textContent = isBank
+                ? snapshotTitle.dataset.bankTitle
+                : snapshotTitle.dataset.positionTitle;
+            const saveTitle = isBank ? snapshotSave.dataset.bankTitle : snapshotSave.dataset.positionTitle;
+            snapshotSave.setAttribute('aria-label', saveTitle);
+            snapshotSave.setAttribute('title', saveTitle);
+            snapshotSave.setAttribute('data-bs-original-title', saveTitle);
+            const tooltip = window.bootstrap && window.bootstrap.Tooltip
+                ? window.bootstrap.Tooltip.getInstance(snapshotSave) : null;
+            if (tooltip) tooltip.setContent({'.tooltip-inner': saveTitle});
+        };
+        institutionSelect.addEventListener('change', updateSnapshotForm);
+        updateSnapshotForm();
+    }
+    if (positionRows && addPosition) {
+        addPosition.addEventListener('click', function () {
+            const row = positionRows.querySelector('.investment-position-row').cloneNode(true);
+            row.querySelectorAll('input').forEach(function (input) { input.value = ''; });
+            positionRows.appendChild(row);
+            row.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+                if (window.bootstrap && window.bootstrap.Tooltip) new window.bootstrap.Tooltip(element);
+            });
+        });
+        positionRows.addEventListener('click', function (event) {
+            const button = event.target.closest('.remove-position');
+            if (!button) return;
+            const rows = positionRows.querySelectorAll('.investment-position-row');
+            if (rows.length > 1) button.closest('tr').remove();
+        });
+    }
+    document.addEventListener('click', function (event) {
+        const button = event.target.closest('.history-snapshot-toggle');
+        if (!button) return;
+        const contents = document.getElementById(button.getAttribute('aria-controls'));
+        if (!contents) return;
+        contents.hidden = !contents.hidden;
+        const expanded = !contents.hidden;
+        const title = expanded ? button.dataset.hideTitle : button.dataset.viewTitle;
+        button.setAttribute('aria-expanded', String(expanded));
+        button.setAttribute('aria-label', title);
+        button.setAttribute('title', title);
+        button.setAttribute('data-bs-original-title', title);
+        button.querySelector('i').className = expanded ? 'bi bi-eye-slash' : 'bi bi-eye';
+        const tooltip = window.bootstrap && window.bootstrap.Tooltip
+            ? window.bootstrap.Tooltip.getInstance(button) : null;
+        if (tooltip) tooltip.setContent({'.tooltip-inner': title});
+    });
+</script>
+</body>
+</html>

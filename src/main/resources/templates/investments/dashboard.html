@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head(#{investment.dashboard.title})}"></head>
+<body>
+<div class="portal-shell">
+    <div th:replace="~{fragments/layout :: sidebar(${active})}"></div>
+    <main class="portal-main">
+        <div th:replace="~{fragments/layout :: topbar(#{investment.dashboard.title})}"></div>
+        <section class="portal-content">
+            <div th:replace="~{fragments/layout :: flash}"></div>
+
+            <div class="alert alert-info" role="status" th:text="#{investment.accounting.notice}">
+                Investment valuations are informational and do not post automatically to the general ledger.
+            </div>
+
+            <div class="stat-grid">
+                <div class="stat-card" th:if="${!#maps.isEmpty(dashboard.marketValueTotals())}">
+                    <div class="stat-label" th:text="#{investment.dashboard.totalMarketValue}">Total market value</div>
+                    <div th:each="total : ${dashboard.marketValueTotals()}"
+                         class="d-flex align-items-center justify-content-between gap-2">
+                        <div class="stat-value"
+                             th:text="${#numbers.formatDecimal(total.value, 1, 'COMMA', 2, 'POINT')} + ' ' + ${total.key}">
+                            0.00 CAD
+                        </div>
+                        <a class="btn-portal btn-ghost btn-sm text-primary"
+                           data-bs-toggle="tooltip" data-bs-placement="top"
+                           th:href="@{/investments(chartSelection=${'total:' + total.key})}"
+                           th:title="#{investment.dashboard.showTotalHistory(${total.key})}"
+                           th:attr="aria-label=#{investment.dashboard.showTotalHistory(${total.key})}">
+                            <i class="bi bi-graph-up" aria-hidden="true"></i>
+                        </a>
+                    </div>
+                </div>
+                <div class="stat-card" th:each="account : ${dashboard.summaries()}">
+                    <div class="stat-label">
+                        <span th:text="${account.name()}">Institution</span>
+                        <span class="badge bg-secondary" th:text="${account.currency()}">CAD</span>
+                    </div>
+                    <div class="stat-value" th:text="${#numbers.formatDecimal(account.marketValue(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${account.currency()}">
+                        0.00 CAD
+                    </div>
+                    <div class="stat-meta">
+                        <span th:text="#{investment.dashboard.asOf}">Latest valuation</span>
+                        <span th:if="${account.snapshotDate() != null}"
+                              th:text="${#temporals.format(account.snapshotDate(), #locale.language == 'fr' ? 'dd/MM/yyyy' : 'yyyy-MM-dd')}">Date</span>
+                        <span th:unless="${account.snapshotDate() != null}" th:text="#{investment.dashboard.noSnapshot}">No valuation yet</span>
+                    </div>
+                    <div class="stat-meta">
+                        <span th:text="#{investment.dashboard.unrealizedGain}">Unrealized gain/loss</span>
+                        <span th:text="${#numbers.formatDecimal(account.unrealizedGain(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${account.currency()}">0.00 CAD</span>
+                    </div>
+                </div>
+                <div th:if="${#lists.isEmpty(dashboard.summaries())}" class="portal-card">
+                    <p th:text="#{investment.dashboard.noInstitutions}">Add an investment account to get started.</p>
+                    <a th:href="@{/investments/institutions}" th:text="#{investment.nav.institutions}">Institutions</a>
+                </div>
+            </div>
+
+            <div class="portal-card">
+                <div class="d-flex align-items-center justify-content-between gap-3 flex-wrap">
+                    <h3 class="portal-card-title mb-0" th:text="#{investment.dashboard.chartTitle}">Market value history</h3>
+                    <form th:if="${!#lists.isEmpty(dashboard.institutions())}" th:action="@{/investments}" method="get"
+                          class="d-flex align-items-center gap-2">
+                        <label for="investment-chart-selection" class="form-label mb-0"
+                               th:text="#{investment.dashboard.chartSelection}">Chart series</label>
+                        <select id="investment-chart-selection" name="chartSelection">
+                            <option th:each="institution : ${dashboard.institutions()}"
+                                    th:value="${institution.id}"
+                                    th:selected="${chartSelection == #strings.toString(institution.id)}"
+                                    th:text="${institution.name + ' · ' + institution.accountNumber}">Account</option>
+                            <option th:each="total : ${dashboard.marketValueTotals()}"
+                                    th:value="|total:${total.key}|"
+                                    th:selected="${chartSelection == 'total:' + total.key}"
+                                    th:text="#{investment.dashboard.totalOption(${total.key})}">
+                                Total CAD
+                            </option>
+                        </select>
+                    </form>
+                </div>
+                <p class="text-muted mt-2 mb-3" th:text="#{investment.dashboard.chartHelp}">
+                    For currency totals, each account's latest value is carried forward until its next snapshot; currencies are never combined.
+                </p>
+                <div id="investment-chart" class="investment-chart"
+                     th:attr="data-dates=${chartDates},data-values=${chartValues},data-currency=${chartCurrency},
+                              data-empty-label=#{investment.dashboard.noChartData}">
+                    <svg viewBox="0 0 800 300" role="img"
+                         th:attr="aria-label=#{investment.dashboard.chartTitle}"></svg>
+                </div>
+                <div class="d-flex align-items-start justify-content-between gap-3 flex-wrap mt-3">
+                    <form th:if="${!#lists.isEmpty(dashboard.availablePeriods())}"
+                          th:action="@{/investments}" method="get"
+                          class="d-flex align-items-center gap-2">
+                        <input type="hidden" name="chartSelection" th:value="${chartSelection}"/>
+                        <label for="investment-performance-period" class="form-label mb-0"
+                               th:text="#{investment.dashboard.performancePeriod}">Period</label>
+                        <select id="investment-performance-period" name="period">
+                            <option th:each="period : ${dashboard.availablePeriods()}"
+                                    th:value="${period.key()}"
+                                    th:selected="${dashboard.selectedPeriod() == period}"
+                                    th:text="${#messages.msg('investment.dashboard.period.' + period.key())}">
+                                1 month
+                            </option>
+                        </select>
+                    </form>
+                    <p th:if="${#lists.isEmpty(dashboard.availablePeriods())}"
+                       class="text-muted mb-0"
+                       th:text="#{investment.dashboard.insufficientHistory}">
+                        More history is needed to calculate a change.
+                    </p>
+                    <div th:if="${dashboard.marketValueChange() != null}" class="text-end">
+                        <div class="stat-label" th:text="#{investment.dashboard.marketValueChange}">
+                            Market value change
+                        </div>
+                        <div class="stat-value"
+                             th:text="${#numbers.formatDecimal(dashboard.marketValueChange().amount(), 1, 'COMMA', 2, 'POINT')} + ' ' + ${chartCurrency}">
+                            0.00 CAD
+                        </div>
+                        <div class="stat-meta">
+                            <span th:if="${dashboard.marketValueChange().percentage() != null}"
+                                  th:text="${#numbers.formatDecimal(dashboard.marketValueChange().percentage(), 1, 'COMMA', 2, 'POINT')} + '%'">0.00%</span>
+                            <span th:unless="${dashboard.marketValueChange().percentage() != null}"
+                                  th:text="#{investment.dashboard.percentageUnavailable}">
+                                Not available when starting value is zero
+                            </span>
+                        </div>
+                        <div class="stat-meta"
+                             th:text="${#temporals.format(dashboard.marketValueChange().fromDate(), #locale.language == 'fr' ? 'dd/MM/yyyy' : 'yyyy-MM-dd')} + ' – ' + ${#temporals.format(dashboard.marketValueChange().toDate(), #locale.language == 'fr' ? 'dd/MM/yyyy' : 'yyyy-MM-dd')}">
+                            2026-01-01 – 2026-02-01
+                        </div>
+                    </div>
+                </div>
+                <p class="text-muted mt-2 mb-0" th:text="#{investment.dashboard.performanceNote}">
+                    This is a change in market value, not an investment return; it excludes deposits, withdrawals, transactions, income, and fees.
+                </p>
+            </div>
+
+            <div class="portal-card">
+                <div class="portal-card-title">
+                    <span th:text="#{investment.dashboard.accountsTitle}">Investment accounts</span>
+                    <a th:href="@{/investments/positions}" class="btn-portal btn-ghost btn-sm text-primary"
+                       data-bs-toggle="tooltip" data-bs-placement="top"
+                       th:title="#{investment.nav.positions}"
+                       th:attr="aria-label=#{investment.nav.positions}">
+                        <i class="bi bi-list-ul"></i>
+                    </a>
+                </div>
+                <div class="table-responsive">
+                    <table class="table-portal">
+                        <thead>
+                        <tr>
+                            <th th:text="#{investment.institution.name}">Institution</th>
+                            <th th:text="#{investment.institution.accountNumber}">Account number</th>
+                            <th th:text="#{investment.institution.currency}">Currency</th>
+                            <th th:text="#{investment.dashboard.asOf}">Latest valuation</th>
+                            <th class="text-end" th:text="#{investment.dashboard.acquisitionValue}">Acquisition value</th>
+                            <th class="text-end" th:text="#{investment.dashboard.marketValue}">Market value</th>
+                            <th class="text-end" th:text="#{investment.dashboard.unrealizedGain}">Unrealized gain/loss</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <tr th:each="account : ${dashboard.summaries()}">
+                            <td th:text="${account.name()}">Institution</td>
+                            <td th:text="${account.accountNumber()}">Account</td>
+                            <td th:text="${account.currency()}">CAD</td>
+                            <td th:text="${account.snapshotDate() == null ? '—' : #temporals.format(account.snapshotDate(), #locale.language == 'fr' ? 'dd/MM/yyyy' : 'yyyy-MM-dd')}">Date</td>
+                            <td class="text-end" th:text="${#numbers.formatDecimal(account.acquisitionValue(), 1, 'COMMA', 2, 'POINT')}">0.00</td>
+                            <td class="text-end" th:text="${#numbers.formatDecimal(account.marketValue(), 1, 'COMMA', 2, 'POINT')}">0.00</td>
+                            <td class="text-end" th:text="${#numbers.formatDecimal(account.unrealizedGain(), 1, 'COMMA', 2, 'POINT')}">0.00</td>
+                        </tr>
+                        <tr th:if="${#lists.isEmpty(dashboard.summaries())}">
+                            <td colspan="7" class="text-muted" th:text="#{investment.dashboard.noInstitutions}">No investment accounts.</td>
+                        </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </main>
+</div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+    const chartSelection = document.getElementById('investment-chart-selection');
+    if (chartSelection) {
+        chartSelection.addEventListener('change', function () {
+            chartSelection.form.requestSubmit();
+        });
+    }
+    const performancePeriod = document.getElementById('investment-performance-period');
+    if (performancePeriod) {
+        performancePeriod.addEventListener('change', function () {
+            performancePeriod.form.requestSubmit();
+        });
+    }
+
+    (function () {
+        const container = document.getElementById('investment-chart');
+        if (!container) return;
+        const svg = container.querySelector('svg');
+        const dates = (container.dataset.dates || '').split(',').filter(Boolean);
+        const values = (container.dataset.values || '').split(',').filter(Boolean).map(Number);
+        const currency = container.dataset.currency || 'CAD';
+        const ns = 'http://www.w3.org/2000/svg';
+        const add = function (tag, attributes, text) {
+            const element = document.createElementNS(ns, tag);
+            Object.entries(attributes || {}).forEach(function (entry) {
+                element.setAttribute(entry[0], entry[1]);
+            });
+            if (text) element.textContent = text;
+            svg.appendChild(element);
+            return element;
+        };
+        if (!dates.length || !values.length) {
+            add('text', {x: '400', y: '150', 'text-anchor': 'middle', class: 'investment-chart-empty'},
+                container.dataset.emptyLabel || '');
+            return;
+        }
+        const left = 80, right = 770, top = 25, bottom = 245;
+        let min = Math.min.apply(null, values), max = Math.max.apply(null, values);
+        if (min === max) {
+            const padding = Math.max(Math.abs(max) * 0.05, 1);
+            min -= padding;
+            max += padding;
+        }
+        const number = new Intl.NumberFormat(document.documentElement.lang || 'en', {
+            style: 'currency', currency: currency, maximumFractionDigits: 0
+        });
+        for (let tick = 0; tick <= 4; tick++) {
+            const y = top + (bottom - top) * tick / 4;
+            const amount = max - (max - min) * tick / 4;
+            add('line', {x1: left, y1: y, x2: right, y2: y, class: 'investment-chart-grid'});
+            add('text', {x: left - 10, y: y + 4, 'text-anchor': 'end', class: 'investment-chart-label'},
+                number.format(amount));
+        }
+        const coordinates = values.map(function (value, index) {
+            const x = values.length === 1 ? (left + right) / 2 : left + (right - left) * index / (values.length - 1);
+            const y = bottom - (value - min) / (max - min) * (bottom - top);
+            return {x: x, y: y};
+        });
+        add('polyline', {
+            points: coordinates.map(function (point) { return point.x + ',' + point.y; }).join(' '),
+            class: 'investment-chart-line'
+        });
+        coordinates.forEach(function (point, index) {
+            add('circle', {cx: point.x, cy: point.y, r: '4', class: 'investment-chart-point'});
+            if (values.length <= 8 || index === 0 || index === values.length - 1
+                    || index === Math.floor(values.length / 2)) {
+                add('text', {x: point.x, y: bottom + 25, 'text-anchor': 'middle', class: 'investment-chart-label'},
+                    dates[index]);
+            }
+        });
+    })();
+</script>
+</body>
+</html>

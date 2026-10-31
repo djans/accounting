@@ -1,0 +1,1 @@
+-- Applied by DatabaseSchemaVersionService to align SQLite DATE storage with JDBC DATE parameters.
