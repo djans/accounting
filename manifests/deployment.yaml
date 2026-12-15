@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: accounting
-          image: djans/accounting:2f8eb7b123d0507b168b027affa24839ca0b2c9f
+          image: djans/accounting:3eb37c0c2c41a3a7344bacad83cf4e0c72459405
           securityContext:
             allowPrivilegeEscalation: false
             runAsNonRoot: true
