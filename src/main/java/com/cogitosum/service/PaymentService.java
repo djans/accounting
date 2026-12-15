@@ -70,8 +70,9 @@ public class PaymentService {
             throw new IllegalArgumentException("Payment amount exceeds the invoice's outstanding balance");
         }
         payment.setInvoice(invoice);
-        payment.setBankAccount(resolveAccount(payment.getBankAccount(), companyId, "Bank account"));
-        payment.setArAccount(resolveAccount(payment.getArAccount(), companyId, "A/R account"));
+        payment.setBankAccount(resolveBankAccount(payment.getBankAccount(), companyId));
+        payment.setArAccount(resolveArAccount(payment.getArAccount(), companyId));
+        payment.setStatus(PaymentStatus.PENDING);
         if (payment.getTransactionId() == null || payment.getTransactionId().isEmpty()) {
             payment.setTransactionId("TXN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
         }
@@ -87,6 +88,14 @@ public class PaymentService {
         recalculateInvoicePaymentState(payment.getInvoice().getId());
 
         return savedPayment;
+    }
+
+    @Transactional
+    public List<Payment> recordPayments(List<Payment> requestedPayments) {
+        if (requestedPayments == null || requestedPayments.isEmpty()) {
+            throw new IllegalArgumentException("At least one payment is required");
+        }
+        return requestedPayments.stream().map(this::recordPayment).toList();
     }
 
     public Optional<Payment> getPaymentById(Long id) {
@@ -132,6 +141,28 @@ public class PaymentService {
         return savedPayment;
     }
 
+    @Transactional(readOnly = true)
+    public PaymentStatus getStatusForReconciliation(Long id) {
+        return paymentRepository.findByIdAndCompanyId(id, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Payment not found"))
+                .getStatus();
+    }
+
+    @Transactional
+    public void restoreStatusAfterReconciliationReopen(Long id, PaymentStatus previousStatus) {
+        if (previousStatus != PaymentStatus.PENDING && previousStatus != PaymentStatus.COMPLETED) {
+            throw new IllegalStateException("The saved payment status cannot be restored safely");
+        }
+        Payment payment = paymentRepository.findLockedByIdAndCompanyId(id, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Payment not found"));
+        if (payment.getStatus() != PaymentStatus.COMPLETED) {
+            throw new IllegalStateException("The payment changed after reconciliation and cannot be reopened");
+        }
+        payment.setStatus(previousStatus);
+        paymentRepository.save(payment);
+        recalculateInvoicePaymentState(payment.getInvoice().getId());
+    }
+
     @Transactional
     public Payment refundPayment(Long id) {
         return refundPayment(id, "Payment refunded");
@@ -160,9 +191,14 @@ public class PaymentService {
     public void deletePayment(Long id) {
         Payment payment = paymentRepository.findByIdAndCompanyId(id, companyContext.requireCompanyId())
                 .orElseThrow(() -> new IllegalArgumentException("Payment not found"));
+        if (payment.getStatus() != PaymentStatus.PENDING
+                && payment.getStatus() != PaymentStatus.COMPLETED) {
+            throw new IllegalStateException("Only active payments can be cancelled");
+        }
         Long invoiceId = payment.getInvoice().getId();
         paymentPostingService.reversePayment(payment, "Payment deleted");
-        paymentRepository.delete(payment);
+        payment.setStatus(PaymentStatus.CANCELLED);
+        paymentRepository.save(payment);
         recalculateInvoicePaymentState(invoiceId);
     }
 
@@ -234,14 +270,36 @@ public class PaymentService {
         return invoice.getId();
     }
 
-    private ChartOfAccount resolveAccount(ChartOfAccount account, Long companyId, String name) {
+    private ChartOfAccount resolveBankAccount(ChartOfAccount account, Long companyId) {
+        ChartOfAccount resolved = resolveActiveCadAssetAccount(account, companyId, "Bank account");
+        if (resolved.getCategory() != com.cogitosum.entity.AccountCategory.BANK) {
+            throw new IllegalArgumentException("Bank account must be an active CAD bank account");
+        }
+        return resolved;
+    }
+
+    private ChartOfAccount resolveArAccount(ChartOfAccount account, Long companyId) {
+        ChartOfAccount resolved = resolveActiveCadAssetAccount(account, companyId, "A/R account");
+        if (resolved.getCategory() != com.cogitosum.entity.AccountCategory.ACCOUNTS_RECEIVABLE) {
+            throw new IllegalArgumentException("A/R account must be an active CAD accounts receivable account");
+        }
+        return resolved;
+    }
+
+    private ChartOfAccount resolveActiveCadAssetAccount(ChartOfAccount account, Long companyId, String name) {
         if (account == null) {
-            return null;
+            throw new IllegalArgumentException(name + " is required");
         }
         if (account.getId() == null) {
             throw new IllegalArgumentException(name + " is invalid");
         }
-        return accountRepository.findByIdAndCompanyId(account.getId(), companyId)
+        ChartOfAccount resolved = accountRepository.findByIdAndCompanyId(account.getId(), companyId)
                 .orElseThrow(() -> new IllegalArgumentException(name + " not found"));
+        if (!Boolean.TRUE.equals(resolved.getActive())
+                || resolved.getAccountType() != com.cogitosum.entity.AccountType.ASSET
+                || (resolved.getCurrency() != null && !"CAD".equalsIgnoreCase(resolved.getCurrency()))) {
+            throw new IllegalArgumentException(name + " must be an active CAD asset account");
+        }
+        return resolved;
     }
 }

@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.
+-- Adds bank-statement identity, reopening audit state, and preserved report snapshots.

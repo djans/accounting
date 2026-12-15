@@ -42,6 +42,8 @@ public class InvoiceDocxTemplateRenderer {
     private static final String TEMPLATE_PATH = "invoice-templates/invoice-template-example_en.docx";
     private static final String ITEMS_START = "{{#lineItems}}";
     private static final String ITEMS_END = "{{/lineItems}}";
+    private static final double MAX_LOGO_WIDTH_INCHES = 2.0;
+    private static final double MAX_LOGO_HEIGHT_INCHES = 0.7;
     private static final Pattern UNRESOLVED_TOKEN = Pattern.compile("\\{\\{[^{}]+}}");
 
     private final Resource templateResource;
@@ -122,6 +124,7 @@ public class InvoiceDocxTemplateRenderer {
         values.put("{{invoice.gstAmount}}", currency(invoice.getGstAmount(), currencyCode, locale));
         values.put("{{invoice.qstAmount}}", currency(invoice.getQstAmount(), currencyCode, locale));
         values.put("{{invoice.hstAmount}}", currency(invoice.getHstAmount(), currencyCode, locale));
+        values.put("{{invoice.otherTaxAmount}}", currency(invoice.getOtherTaxAmount(), currencyCode, locale));
         values.put("{{invoice.total}}", currency(invoice.getTotalAmount(), currencyCode, locale));
         values.put("{{invoice.notes}}", text(invoice.getNotes()));
         return values;
@@ -339,10 +342,13 @@ public class InvoiceDocxTemplateRenderer {
         if (image == null || image.getWidth() < 1 || image.getHeight() < 1) {
             throw new IllegalStateException("Company logo is not a valid image");
         }
-        double scale = Math.min(2.0 / image.getWidth(), 0.7 / image.getHeight());
+        double scale = Math.min(MAX_LOGO_WIDTH_INCHES / image.getWidth(),
+                MAX_LOGO_HEIGHT_INCHES / image.getHeight());
+        double widthPoints = image.getWidth() * scale * Units.POINT_DPI;
+        double heightPoints = image.getHeight() * scale * Units.POINT_DPI;
         try {
             run.addPicture(new ByteArrayInputStream(logoData), pictureType, imageName,
-                    Units.toEMU(image.getWidth() * scale), Units.toEMU(image.getHeight() * scale));
+                    Units.toEMU(widthPoints), Units.toEMU(heightPoints));
         } catch (InvalidFormatException exception) {
             throw new IllegalStateException("Could not add the company logo to the invoice template", exception);
         }

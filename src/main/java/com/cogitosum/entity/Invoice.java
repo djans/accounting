@@ -40,6 +40,10 @@ public class Invoice implements CompanyOwned {
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
     @OrderBy("id ASC")
     private List<LineItem> lineItems = new ArrayList<>();
+
+    @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OrderBy("id ASC")
+    private List<TaxDocumentLine> taxLines = new ArrayList<>();
     
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal subtotal;
@@ -52,6 +56,9 @@ public class Invoice implements CompanyOwned {
 
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal qstAmount;
+
+    @Column(name = "other_tax_amount", nullable = false, precision = 19, scale = 2)
+    private BigDecimal otherTaxAmount = BigDecimal.ZERO;
 
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal totalAmount;
@@ -102,6 +109,9 @@ public class Invoice implements CompanyOwned {
         if (hstAmount == null) {
             hstAmount = BigDecimal.ZERO;
         }
+        if (otherTaxAmount == null) {
+            otherTaxAmount = BigDecimal.ZERO;
+        }
     }
     
     @PreUpdate
@@ -117,7 +127,8 @@ public class Invoice implements CompanyOwned {
         this.gstAmount = this.subtotal.multiply(gstRate).setScale(2, java.math.RoundingMode.HALF_UP);
         this.hstAmount = this.subtotal.multiply(hstRate).setScale(2, java.math.RoundingMode.HALF_UP);
         this.qstAmount = this.subtotal.multiply(qstRate).setScale(2, java.math.RoundingMode.HALF_UP);
-        this.totalAmount = this.subtotal.add(this.gstAmount).add(this.hstAmount).add(this.qstAmount);
+        this.totalAmount = this.subtotal.add(this.gstAmount).add(this.hstAmount)
+                .add(this.qstAmount).add(otherTaxAmount == null ? BigDecimal.ZERO : otherTaxAmount);
     }
     
     // Getters and Setters
@@ -182,6 +193,17 @@ public class Invoice implements CompanyOwned {
     public List<LineItem> getLineItems() {
         return lineItems;
     }
+
+    public List<TaxDocumentLine> getTaxLines() {
+        return taxLines;
+    }
+
+    public void setTaxLines(List<TaxDocumentLine> taxLines) {
+        this.taxLines.clear();
+        if (taxLines != null) {
+            this.taxLines.addAll(taxLines);
+        }
+    }
     
     public void setLineItems(List<LineItem> lineItems) {
         this.lineItems = lineItems;
@@ -217,6 +239,14 @@ public class Invoice implements CompanyOwned {
 
     public void setQstAmount(BigDecimal qstAmount) {
         this.qstAmount = qstAmount;
+    }
+
+    public BigDecimal getOtherTaxAmount() {
+        return otherTaxAmount == null ? BigDecimal.ZERO : otherTaxAmount;
+    }
+
+    public void setOtherTaxAmount(BigDecimal otherTaxAmount) {
+        this.otherTaxAmount = otherTaxAmount;
     }
 
     public BigDecimal getTotalAmount() {

@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.Charset;
 import java.time.LocalDate;
 import java.util.List;
@@ -130,7 +131,7 @@ public class FinancialStatementsPdfService {
 
         private String amount(Object value) {
             BigDecimal amount = value instanceof BigDecimal decimal ? decimal : BigDecimal.ZERO;
-            return amount.toPlainString() + " " + currency;
+            return amount.setScale(2, RoundingMode.HALF_UP).toPlainString() + " " + currency;
         }
 
         private void heading(String value) throws IOException {

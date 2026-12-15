@@ -19,8 +19,10 @@ class InvoicePdfBundleServiceTest {
 
     private final InvoicePdfService invoicePdfService = mock(InvoicePdfService.class);
     private final DocumentAttachmentService attachmentService = mock(DocumentAttachmentService.class);
+    private final DocumentAuditService auditService = mock(DocumentAuditService.class);
+    private final CurrentCompanyContext companyContext = mock(CurrentCompanyContext.class);
     private final InvoicePdfBundleService service =
-            new InvoicePdfBundleService(invoicePdfService, attachmentService);
+            new InvoicePdfBundleService(invoicePdfService, attachmentService, auditService, companyContext);
 
     @Test
     void returnsASingleGeneratedInvoiceAsPdf() {

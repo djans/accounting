@@ -14,7 +14,10 @@
                     <span th:text="#{tax.detail.lineBreakdownTitle}">Filing line details</span>
                     <a class="btn-portal btn-ghost btn-sm"
                        th:href="@{/tax/periods/{id}(id=${period.id})}"
-                       th:text="#{tax.detail.backToPeriod}">Back to filing period</a>
+                       th:title="#{tax.detail.backToPeriod}"
+                       th:attr="aria-label=#{tax.detail.backToPeriod}">
+                        <i class="bi bi-arrow-left"></i>
+                    </a>
                 </div>
                 <div class="form-grid">
                     <div>
@@ -29,7 +32,7 @@
                         <div class="stat-value" th:text="${#numbers.formatCurrency(lineAmount)}">$0.00</div>
                     </div>
                     <div class="full" style="grid-column:1/-1"
-                         th:if="${period.status.name() == 'FILED' or period.status.name() == 'PAID'}">
+                         th:if="${period.status.name() == 'FILED' or period.status.name() == 'PAID' or period.status.name() == 'REFUNDED' or period.status.name() == 'SETTLED'}">
                         <div class="flash flash-info" role="status" th:text="#{tax.detail.lineBreakdownFiledNote}">
                             These details reflect current records; the filed PDF retains its saved historical snapshot.
                         </div>
@@ -67,6 +70,9 @@
                             <a th:if="${detail.sourceType() == 'BILL'}"
                                th:href="@{/bills/{id}(id=${detail.sourceId()})}"
                                th:text="${detail.documentNumber()}">BILL-001</a>
+                            <a th:if="${detail.sourceType() == 'SUPPLIER_CREDIT'}"
+                               th:href="@{/api/supplier-credits/{id}(id=${detail.sourceId()})}"
+                               th:text="${detail.documentNumber()}">SC-001</a>
                             <span th:if="${detail.sourceType() == 'CREDIT_CARD_CHARGE' or detail.sourceType() == 'CHEQUE'}"
                                   th:text="${detail.documentNumber()}">CC-001</span>
                             <a th:if="${detail.sourceType() == 'JOURNAL'}"

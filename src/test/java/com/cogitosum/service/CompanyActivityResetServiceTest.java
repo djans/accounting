@@ -50,6 +50,7 @@ class CompanyActivityResetServiceTest {
         order.verify(jdbcTemplate).update("DELETE FROM written_cheques WHERE company_id = ?", 27L);
         order.verify(jdbcTemplate).update("DELETE FROM credit_card_charges WHERE company_id = ?", 27L);
         order.verify(jdbcTemplate).update("DELETE FROM transfers WHERE company_id = ?", 27L);
+        order.verify(jdbcTemplate).update("DELETE FROM tax_filing_settlements WHERE company_id = ?", 27L);
         order.verify(jdbcTemplate).update("DELETE FROM tax_filing_periods WHERE company_id = ?", 27L);
         order.verify(jdbcTemplate).update("DELETE FROM fiscal_years WHERE company_id = ?", 27L);
         order.verify(jdbcTemplate).update("""

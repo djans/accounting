@@ -1,0 +1,5 @@
+source_id,document_type,document_source_id,tax_item_source_id,tax_item_code,tax_item_name,tax_rate,agency_code,agency_name,payable_account_number,itc_account_number,sales_return_line,purchase_return_line,sales_tax,taxable_base,tax_amount
+tax-invoice-001,INVOICE,invoice-001,tax-gst,GST,Goods and services tax,0.05000,CRA,Canada Revenue Agency,2310,,103,,true,100.00,5.00
+tax-invoice-002,INVOICE,invoice-002,tax-gst,GST,Goods and services tax,0.05000,CRA,Canada Revenue Agency,2310,,103,,true,50.00,2.50
+tax-bill-001,BILL,bill-001,tax-gst,GST,Goods and services tax,0.05000,CRA,Canada Revenue Agency,,1300,,106,false,50.00,2.50
+tax-credit-001,CREDIT_NOTE,credit-001,tax-gst,GST,Goods and services tax,0.05000,CRA,Canada Revenue Agency,2310,,103,,true,50.00,2.50

@@ -37,6 +37,9 @@ public class DocumentAttachment implements CompanyOwned {
     @Column(name = "content_length", nullable = false)
     private long contentLength;
 
+    @Column(name = "content_sha256", length = 64)
+    private String contentSha256;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -101,6 +104,14 @@ public class DocumentAttachment implements CompanyOwned {
 
     public void setContentLength(long contentLength) {
         this.contentLength = contentLength;
+    }
+
+    public String getContentSha256() {
+        return contentSha256;
+    }
+
+    public void setContentSha256(String contentSha256) {
+        this.contentSha256 = contentSha256;
     }
 
     public LocalDateTime getCreatedAt() {

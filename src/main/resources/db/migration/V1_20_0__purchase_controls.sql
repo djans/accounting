@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService to keep column additions idempotent
+-- across MySQL and SQLite and to create the company-scoped settlement table.

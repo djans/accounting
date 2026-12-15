@@ -34,6 +34,22 @@ public class JournalEntry {
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "tax_item_id")
     private TaxItem taxItem;
+
+    @Column(precision = 7, scale = 5)
+    private BigDecimal taxRateSnapshot;
+
+    private Boolean taxForSalesSnapshot;
+    private Boolean taxForPurchasesSnapshot;
+
+    @Column(length = 20)
+    private String taxSalesReturnLineSnapshot;
+
+    @Column(length = 20)
+    private String taxPurchaseReturnLineSnapshot;
+
+    private Long taxAgencySnapshotId;
+    private Long taxPayableAccountSnapshotId;
+    private Long taxItcAccountSnapshotId;
     
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal debit;
@@ -115,6 +131,70 @@ public class JournalEntry {
 
     public void setTaxItem(TaxItem taxItem) {
         this.taxItem = taxItem;
+    }
+
+    public BigDecimal getTaxRateSnapshot() {
+        return taxRateSnapshot;
+    }
+
+    public void setTaxRateSnapshot(BigDecimal taxRateSnapshot) {
+        this.taxRateSnapshot = taxRateSnapshot;
+    }
+
+    public Boolean getTaxForSalesSnapshot() {
+        return taxForSalesSnapshot;
+    }
+
+    public void setTaxForSalesSnapshot(Boolean taxForSalesSnapshot) {
+        this.taxForSalesSnapshot = taxForSalesSnapshot;
+    }
+
+    public Boolean getTaxForPurchasesSnapshot() {
+        return taxForPurchasesSnapshot;
+    }
+
+    public void setTaxForPurchasesSnapshot(Boolean taxForPurchasesSnapshot) {
+        this.taxForPurchasesSnapshot = taxForPurchasesSnapshot;
+    }
+
+    public String getTaxSalesReturnLineSnapshot() {
+        return taxSalesReturnLineSnapshot;
+    }
+
+    public void setTaxSalesReturnLineSnapshot(String taxSalesReturnLineSnapshot) {
+        this.taxSalesReturnLineSnapshot = taxSalesReturnLineSnapshot;
+    }
+
+    public String getTaxPurchaseReturnLineSnapshot() {
+        return taxPurchaseReturnLineSnapshot;
+    }
+
+    public void setTaxPurchaseReturnLineSnapshot(String taxPurchaseReturnLineSnapshot) {
+        this.taxPurchaseReturnLineSnapshot = taxPurchaseReturnLineSnapshot;
+    }
+
+    public Long getTaxAgencySnapshotId() {
+        return taxAgencySnapshotId;
+    }
+
+    public void setTaxAgencySnapshotId(Long taxAgencySnapshotId) {
+        this.taxAgencySnapshotId = taxAgencySnapshotId;
+    }
+
+    public Long getTaxPayableAccountSnapshotId() {
+        return taxPayableAccountSnapshotId;
+    }
+
+    public void setTaxPayableAccountSnapshotId(Long taxPayableAccountSnapshotId) {
+        this.taxPayableAccountSnapshotId = taxPayableAccountSnapshotId;
+    }
+
+    public Long getTaxItcAccountSnapshotId() {
+        return taxItcAccountSnapshotId;
+    }
+
+    public void setTaxItcAccountSnapshotId(Long taxItcAccountSnapshotId) {
+        this.taxItcAccountSnapshotId = taxItcAccountSnapshotId;
     }
     
     public BigDecimal getDebit() {

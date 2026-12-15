@@ -14,8 +14,8 @@ spring:
       ddl-auto: none
   servlet:
     multipart:
-      max-file-size: 20MB
-      max-request-size: 21MB
+      max-file-size: "${APP_DATABASE_MAX_UPLOAD_SIZE:20MB}"
+      max-request-size: "${APP_DATABASE_MAX_REQUEST_SIZE:21MB}"
   mail:
     host: "${SMTP_HOST:}"
     port: "${SMTP_PORT:587}"
@@ -36,10 +36,16 @@ server:
   port: 8080
 
 app:
+  database:
+    max-upload-size: "${APP_DATABASE_MAX_UPLOAD_SIZE:20MB}"
+    migration:
+      package-encryption-key: "${APP_MIGRATION_PACKAGE_ENCRYPTION_KEY:}"
   logging:
     path: "${APP_LOG_PATH:logs}"
   attachments:
     max-size: 10485760
+    max-company-size: 1073741824
+    max-company-files: 1000
   invoice-mail:
     enabled: "${APP_INVOICE_MAIL_ENABLED:false}"
     from: "${INVOICE_MAIL_FROM:}"

@@ -1,0 +1,2 @@
+source_id,code,name,rate,for_sales,for_purchases,sales_return_line,purchase_return_line,agency_source_id,payable_account_source_id,itc_account_source_id,is_active
+tax-gst,GST,Goods and services tax,0.05000,true,true,,,agency-cra,account-tax,account-itc,true

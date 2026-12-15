@@ -20,10 +20,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Optional;
+import java.util.List;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
@@ -74,6 +77,27 @@ public class TaxWebControllerTest {
     }
 
     @Test
+    public void dashboardFiledCountExcludesSettledAndCancelledPeriods() throws Exception {
+        when(taxFilingService.getAll()).thenReturn(java.util.List.of(
+                taxPeriod(TaxFilingStatus.OPEN, "0.00"),
+                taxPeriod(TaxFilingStatus.CALCULATED, "0.00"),
+                taxPeriod(TaxFilingStatus.FILED, "10.00"),
+                taxPeriod(TaxFilingStatus.PAID, "20.00"),
+                taxPeriod(TaxFilingStatus.REFUNDED, "30.00"),
+                taxPeriod(TaxFilingStatus.SETTLED, "40.00"),
+                taxPeriod(TaxFilingStatus.CANCELLED, "50.00")));
+        when(taxAgencyService.getActiveAgencies()).thenReturn(new ArrayList<>());
+        when(taxCodeService.getActiveItems()).thenReturn(new ArrayList<>());
+        when(taxCodeService.getActiveCodes()).thenReturn(new ArrayList<>());
+
+        mockMvc.perform(get("/tax"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("tax/dashboard"))
+                .andExpect(model().attribute("openCount", 2L))
+                .andExpect(model().attribute("filedCount", 1L));
+    }
+
+    @Test
     public void periodLineDetailsShowsTheSelectedReturnLineSources() throws Exception {
         TaxAgency agency = new TaxAgency();
         agency.setId(10L);
@@ -99,6 +123,29 @@ public class TaxWebControllerTest {
                 .andExpect(view().name("tax/period-line-detail"))
                 .andExpect(model().attribute("returnRow", row))
                 .andExpect(model().attribute("lineDetails", java.util.List.of(source)));
+    }
+
+    @Test
+    public void agencyReportTotalsIncludeOnlyFiledPeriods() throws Exception {
+        TaxAgency agency = new TaxAgency();
+        agency.setId(10L);
+        agency.setCode("CRA");
+        when(taxAgencyService.getById(10L)).thenReturn(Optional.of(agency));
+        when(taxFilingService.getByAgency(10L)).thenReturn(java.util.List.of(
+                taxPeriod(TaxFilingStatus.OPEN, "100.00"),
+                taxPeriod(TaxFilingStatus.CALCULATED, "200.00"),
+                taxPeriod(TaxFilingStatus.CANCELLED, "300.00"),
+                taxPeriod(TaxFilingStatus.FILED, "4.00"),
+                taxPeriod(TaxFilingStatus.PAID, "5.00"),
+                taxPeriod(TaxFilingStatus.REFUNDED, "6.00"),
+                taxPeriod(TaxFilingStatus.SETTLED, "7.00")));
+
+        mockMvc.perform(get("/tax/agencies/10/report"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("tax/agency-report"))
+                .andExpect(model().attribute("totalCollected", new BigDecimal("22.00")))
+                .andExpect(model().attribute("totalItc", new BigDecimal("11.00")))
+                .andExpect(model().attribute("totalNet", new BigDecimal("11.00")));
     }
 
     @Test
@@ -236,12 +283,14 @@ public class TaxWebControllerTest {
     }
 
     @Test
+    @WithMockUser(username = "tax-filer")
     public void fileReturnRedirectsToDownloadableReport() throws Exception {
-        mockMvc.perform(post("/tax/periods/45/file"))
+        mockMvc.perform(post("/tax/periods/45/file")
+                        .principal(new UsernamePasswordAuthenticationToken("tax-filer", "not-used", List.of())))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/tax/periods/45/report"));
 
-        verify(taxFilingService).file(45L, "portal");
+        verify(taxFilingService).file(45L, "tax-filer");
     }
 
     @Test
@@ -269,6 +318,24 @@ public class TaxWebControllerTest {
                 .andExpect(header().string("Content-Disposition",
                         containsString("attachment; filename=\"tax-return-45.pdf\"")))
                 .andExpect(content().bytes(pdf));
+    }
+
+    private TaxFilingPeriod taxPeriod(TaxFilingStatus status, String collected) {
+        TaxFilingPeriod period = new TaxFilingPeriod();
+        TaxAgency agency = new TaxAgency();
+        agency.setId(10L);
+        agency.setCode("CRA");
+        agency.setName("Canada Revenue Agency");
+        period.setAgency(agency);
+        period.setPeriodStart(java.time.LocalDate.of(2026, 1, 1));
+        period.setPeriodEnd(java.time.LocalDate.of(2026, 1, 31));
+        period.setStatus(status);
+        BigDecimal collectedAmount = new BigDecimal(collected);
+        BigDecimal itcAmount = collectedAmount.divide(new BigDecimal("2"));
+        period.setTaxCollected(collectedAmount);
+        period.setTaxItc(itcAmount);
+        period.setNetOwing(collectedAmount.subtract(itcAmount));
+        return period;
     }
 
     @Test

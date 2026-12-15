@@ -31,6 +31,10 @@ public final class OfxStatementParser {
             Pattern.compile("(?is)<([A-Z][A-Z0-9]*)\\b[^>]*>(.*?)(?=<[A-Z][A-Z0-9]*\\b|\\z)");
 
     public List<BankReconciliationService.ImportedRow> parse(byte[] bytes) {
+        return parseStatement(bytes).rows();
+    }
+
+    ParsedStatement parseStatement(byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
             throw new IllegalArgumentException("The OFX/QFX file is empty");
         }
@@ -39,20 +43,20 @@ public final class OfxStatementParser {
             text = text.substring(1);
         }
         String body = text.replaceFirst("(?is)\\A\\s*(?:<\\?xml[^>]*>\\s*)?(?:OFXHEADER:[^\\r\\n]*\\s*|DATA:[^\\r\\n]*\\s*|VERSION:[^\\r\\n]*\\s*|SECURITY:[^\\r\\n]*\\s*|ENCODING:[^\\r\\n]*\\s*|CHARSET:[^\\r\\n]*\\s*|COMPRESSION:[^\\r\\n]*\\s*|OLDFILEUID:[^\\r\\n]*\\s*|NEWFILEUID:[^\\r\\n]*\\s*)+", "");
-        List<BankReconciliationService.ImportedRow> parsed;
+        ParsedStatement parsed;
         if (body.matches("(?is).*<\\?xml\\b.*")
                 || body.matches("(?is).*<(?:DTPOSTED|TRNAMT|FITID|NAME|MEMO)\\b[^>]*>[^<]*</(?:\\w+:)?(?:DTPOSTED|TRNAMT|FITID|NAME|MEMO)\\s*>.*")) {
             parsed = parseXml(body);
         } else {
             parsed = parseSgml(body);
         }
-        if (parsed.isEmpty()) {
+        if (parsed.rows().isEmpty()) {
             throw new IllegalArgumentException("The OFX/QFX file contains no bank transactions");
         }
-        return List.copyOf(parsed);
+        return new ParsedStatement(List.copyOf(parsed.rows()), parsed.accountId(), parsed.currency());
     }
 
-    private List<BankReconciliationService.ImportedRow> parseXml(String xml) {
+    private ParsedStatement parseXml(String xml) {
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setNamespaceAware(true);
@@ -72,6 +76,24 @@ public final class OfxStatementParser {
                 }
             });
             var document = builder.parse(new InputSource(new StringReader(xml)));
+            NodeList statementResponses = document.getElementsByTagNameNS("*", "STMTRS");
+            if (statementResponses.getLength() == 0) {
+                statementResponses = document.getElementsByTagName("STMTRS");
+            }
+            if (statementResponses.getLength() > 1) {
+                throw new IllegalArgumentException("Multiple bank statement accounts are not supported");
+            }
+            Element statementResponse = statementResponses.getLength() == 0
+                    ? null : (Element) statementResponses.item(0);
+            String accountId = null;
+            String currency = null;
+            if (statementResponse != null) {
+                Element bankAccount = firstChildElement(statementResponse, "BANKACCTFROM");
+                if (bankAccount != null) {
+                    accountId = xmlField(bankAccount, "ACCTID");
+                }
+                currency = xmlField(statementResponse, "CURDEF");
+            }
             NodeList all = document.getElementsByTagNameNS("*", "STMTTRN");
             if (all.getLength() == 0) {
                 all = document.getElementsByTagName("STMTTRN");
@@ -87,7 +109,7 @@ public final class OfxStatementParser {
                         xmlField(transaction, "MEMO"),
                         index + 1));
             }
-            return rows;
+            return new ParsedStatement(rows, cleanMetadata(accountId), cleanMetadata(currency));
         } catch (IllegalArgumentException exception) {
             throw exception;
         } catch (Exception exception) {
@@ -103,7 +125,15 @@ public final class OfxStatementParser {
         return nodes.getLength() == 0 ? null : nodes.item(0).getTextContent();
     }
 
-    private List<BankReconciliationService.ImportedRow> parseSgml(String sgml) {
+    private Element firstChildElement(Element parent, String name) {
+        NodeList nodes = parent.getElementsByTagNameNS("*", name);
+        if (nodes.getLength() == 0) {
+            nodes = parent.getElementsByTagName(name);
+        }
+        return nodes.getLength() == 0 ? null : (Element) nodes.item(0);
+    }
+
+    private ParsedStatement parseSgml(String sgml) {
         String normalized = sgml.toUpperCase(Locale.ROOT);
         if (!normalized.contains("<OFX") || !normalized.contains("</OFX>")
                 || !normalized.contains("<BANKTRANLIST")) {
@@ -127,7 +157,32 @@ public final class OfxStatementParser {
         if (transactionTags != rows.size()) {
             throw new IllegalArgumentException("The OFX/QFX statement contains a malformed transaction block");
         }
-        return rows;
+        Matcher statementHeader = Pattern.compile(
+                "(?is)<STMTRS\\b[^>]*>(.*?)(?=<BANKTRANLIST\\b)")
+                .matcher(sgml);
+        String header = statementHeader.find() ? statementHeader.group(1) : "";
+        var metadata = new java.util.HashMap<String, String>();
+        Matcher fieldMatcher = FIELD.matcher(header);
+        while (fieldMatcher.find()) {
+            metadata.putIfAbsent(fieldMatcher.group(1).toUpperCase(Locale.ROOT),
+                    cleanSgmlValue(fieldMatcher.group(2)));
+        }
+        String accountId = null;
+        Matcher bankAccount = Pattern.compile("(?is)<BANKACCTFROM\\b[^>]*>(.*)").matcher(header);
+        if (bankAccount.find()) {
+            Matcher accountField = FIELD.matcher(bankAccount.group(1));
+            while (accountField.find()) {
+                if ("ACCTID".equalsIgnoreCase(accountField.group(1))) {
+                    accountId = cleanSgmlValue(accountField.group(2));
+                    break;
+                }
+            }
+        }
+        return new ParsedStatement(rows, cleanMetadata(accountId), cleanMetadata(metadata.get("CURDEF")));
+    }
+
+    private String cleanMetadata(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     private String cleanSgmlValue(String value) {
@@ -191,5 +246,8 @@ public final class OfxStatementParser {
         } catch (CharacterCodingException exception) {
             throw new IllegalArgumentException("The OFX/QFX file must be UTF-8 encoded", exception);
         }
+    }
+
+    record ParsedStatement(List<BankReconciliationService.ImportedRow> rows, String accountId, String currency) {
     }
 }

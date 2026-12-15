@@ -2,6 +2,10 @@ package com.cogitosum.service;
 
 import com.cogitosum.entity.Invoice;
 import com.cogitosum.entity.InvoiceStatus;
+import com.cogitosum.entity.AccountCategory;
+import com.cogitosum.entity.AccountType;
+import com.cogitosum.entity.ChartOfAccount;
+import com.cogitosum.entity.Company;
 import com.cogitosum.entity.Payment;
 import com.cogitosum.entity.PaymentStatus;
 import com.cogitosum.repository.ChartOfAccountRepository;
@@ -23,6 +27,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -105,6 +110,92 @@ class PaymentLifecycleServiceTest {
         assertEquals(InvoiceStatus.PARTIALLY_PAID, invoice.getStatus());
     }
 
+    @Test
+    void recordingPaymentRequiresAnActiveBankAndForcesPendingStatus() {
+        Invoice invoice = invoice("100.00", "0.00", InvoiceStatus.SENT);
+        Payment payment = payment(invoice, "40.00", PaymentStatus.REFUNDED);
+        ChartOfAccount bank = bank();
+        ChartOfAccount ar = arAccount();
+        payment.setBankAccount(bank);
+        payment.setArAccount(ar);
+        when(companyContext.requireCompany()).thenReturn(new Company());
+        when(invoices.findLockedByIdAndCompanyId(10L, 2L)).thenReturn(Optional.of(invoice));
+        when(accounts.findByIdAndCompanyId(33L, 2L)).thenReturn(Optional.of(bank));
+        when(accounts.findByIdAndCompanyId(34L, 2L)).thenReturn(Optional.of(ar));
+        when(payments.save(payment)).thenReturn(payment);
+        when(payments.findByCompanyIdAndInvoiceId(2L, 10L)).thenReturn(List.of(payment));
+        when(invoices.save(invoice)).thenReturn(invoice);
+
+        Payment recorded = service.recordPayment(payment);
+
+        assertEquals(PaymentStatus.PENDING, recorded.getStatus());
+        assertEquals(new BigDecimal("40.00"), invoice.getPaidAmount());
+        verify(postings).postPayment(payment);
+    }
+
+    @Test
+    void recordingPaymentRejectsMissingInactiveOrNonBankAccountsBeforeSaving() {
+        Invoice invoice = invoice("100.00", "0.00", InvoiceStatus.SENT);
+        Payment payment = payment(invoice, "40.00", PaymentStatus.PENDING);
+        when(invoices.findLockedByIdAndCompanyId(10L, 2L)).thenReturn(Optional.of(invoice));
+
+        assertThrows(IllegalArgumentException.class, () -> service.recordPayment(payment));
+        verify(payments, never()).save(any(Payment.class));
+
+        ChartOfAccount inactiveBank = bank();
+        inactiveBank.setActive(false);
+        payment.setBankAccount(inactiveBank);
+        when(accounts.findByIdAndCompanyId(33L, 2L)).thenReturn(Optional.of(inactiveBank));
+        assertThrows(IllegalArgumentException.class, () -> service.recordPayment(payment));
+
+        ChartOfAccount wrongCategory = bank();
+        wrongCategory.setCategory(AccountCategory.OTHER_CURRENT_ASSET);
+        payment.setBankAccount(wrongCategory);
+        when(accounts.findByIdAndCompanyId(33L, 2L)).thenReturn(Optional.of(wrongCategory));
+        assertThrows(IllegalArgumentException.class, () -> service.recordPayment(payment));
+        verify(payments, never()).save(any(Payment.class));
+        verify(postings, never()).postPayment(any(Payment.class));
+    }
+
+    @Test
+    void recordingPaymentRejectsAnInvalidAccountsReceivableAccount() {
+        Invoice invoice = invoice("100.00", "0.00", InvoiceStatus.SENT);
+        Payment payment = payment(invoice, "40.00", PaymentStatus.PENDING);
+        ChartOfAccount bank = bank();
+        ChartOfAccount wrongAr = bank();
+        wrongAr.setId(34L);
+        payment.setBankAccount(bank);
+        payment.setArAccount(wrongAr);
+        when(invoices.findLockedByIdAndCompanyId(10L, 2L)).thenReturn(Optional.of(invoice));
+        when(accounts.findByIdAndCompanyId(33L, 2L)).thenReturn(Optional.of(bank));
+        when(accounts.findByIdAndCompanyId(34L, 2L)).thenReturn(Optional.of(wrongAr));
+
+        assertThrows(IllegalArgumentException.class, () -> service.recordPayment(payment));
+
+        verify(payments, never()).save(any(Payment.class));
+        verify(postings, never()).postPayment(any(Payment.class));
+    }
+
+    @Test
+    void deletingPaymentKeepsCancelledSourceRecordAndReopensInvoiceBalance() {
+        Invoice invoice = invoice("100.00", "100.00", InvoiceStatus.PAID);
+        Payment payment = payment(invoice, "100.00", PaymentStatus.COMPLETED);
+        when(payments.findByIdAndCompanyId(7L, 2L)).thenReturn(Optional.of(payment));
+        when(payments.findByCompanyIdAndInvoiceId(2L, 10L)).thenReturn(List.of(payment));
+        when(invoices.findLockedByIdAndCompanyId(10L, 2L)).thenReturn(Optional.of(invoice));
+        when(payments.save(payment)).thenReturn(payment);
+        when(invoices.save(invoice)).thenReturn(invoice);
+
+        service.deletePayment(7L);
+
+        assertEquals(PaymentStatus.CANCELLED, payment.getStatus());
+        assertEquals(BigDecimal.ZERO, invoice.getPaidAmount());
+        assertEquals(InvoiceStatus.SENT, invoice.getStatus());
+        verify(payments).save(payment);
+        verify(payments, never()).delete(payment);
+        verify(postings).reversePayment(payment, "Payment deleted");
+    }
+
     private Invoice invoice(String total, String paid, InvoiceStatus status) {
         Invoice invoice = new Invoice();
         invoice.setId(10L);
@@ -123,5 +214,25 @@ class PaymentLifecycleServiceTest {
         payment.setStatus(status);
         payment.setTransactionId("TXN-7");
         return payment;
+    }
+
+    private ChartOfAccount bank() {
+        ChartOfAccount bank = new ChartOfAccount();
+        bank.setId(33L);
+        bank.setAccountType(AccountType.ASSET);
+        bank.setCategory(AccountCategory.BANK);
+        bank.setActive(true);
+        bank.setCurrency("CAD");
+        return bank;
+    }
+
+    private ChartOfAccount arAccount() {
+        ChartOfAccount account = new ChartOfAccount();
+        account.setId(34L);
+        account.setAccountType(AccountType.ASSET);
+        account.setCategory(AccountCategory.ACCOUNTS_RECEIVABLE);
+        account.setActive(true);
+        account.setCurrency("CAD");
+        return account;
     }
 }

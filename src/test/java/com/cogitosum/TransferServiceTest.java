@@ -2,6 +2,8 @@ package com.cogitosum;
 
 import com.cogitosum.entity.AccountType;
 import com.cogitosum.entity.ChartOfAccount;
+import com.cogitosum.entity.FiscalYear;
+import com.cogitosum.entity.FiscalYearStatus;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,13 +17,14 @@ import org.junit.jupiter.api.BeforeEach;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.datasource.hikari.connection-init-sql=")
 @Transactional
 public class TransferServiceTest {
 
     @Autowired private com.cogitosum.service.ChartOfAccountService accountService;
     @Autowired private com.cogitosum.service.TransferService transferService;
     @Autowired private com.cogitosum.repository.GeneralLedgerRepository generalLedgerRepository;
+    @Autowired private com.cogitosum.service.FiscalYearService fiscalYearService;
 
     @BeforeEach
     void authenticateCompanyUser() {
@@ -36,11 +39,14 @@ public class TransferServiceTest {
 
     @Test
     public void createTransfer_postsJournal_and_updatesGeneralLedger() {
+        ensureOpenFiscalYearFor(LocalDate.now());
+
         // Create two bank accounts
         ChartOfAccount from = new ChartOfAccount();
         from.setAccountNumber("1001");
         from.setAccountName("Bank A");
         from.setAccountType(AccountType.ASSET);
+        from.setCategory(com.cogitosum.entity.AccountCategory.BANK);
         from.setDescription("Operating bank A");
         from.setActive(true);
         ChartOfAccount savedFrom = accountService.createAccount(from);
@@ -49,6 +55,7 @@ public class TransferServiceTest {
         to.setAccountNumber("1002");
         to.setAccountName("Bank B");
         to.setAccountType(AccountType.ASSET);
+        to.setCategory(com.cogitosum.entity.AccountCategory.BANK);
         to.setDescription("Operating bank B");
         to.setActive(true);
         ChartOfAccount savedTo = accountService.createAccount(to);
@@ -93,8 +100,28 @@ public class TransferServiceTest {
         account.setAccountNumber(accountNumber);
         account.setAccountName("Bank " + accountNumber);
         account.setAccountType(AccountType.ASSET);
+        account.setCategory(com.cogitosum.entity.AccountCategory.BANK);
         account.setDescription("Operating bank account");
         account.setActive(true);
         return accountService.createAccount(account);
+    }
+
+    private void ensureOpenFiscalYearFor(LocalDate date) {
+        var fiscalYear = fiscalYearService.getAll().stream()
+                .filter(year -> year.covers(date))
+                .findFirst()
+                .orElse(null);
+        if (fiscalYear != null) {
+            Assertions.assertEquals(FiscalYearStatus.OPEN, fiscalYear.getStatus(),
+                    "Transfer fixture date must belong to an open fiscal year");
+            return;
+        }
+
+        FiscalYear openYear = new FiscalYear();
+        openYear.setLabel("Transfer test " + date.getYear());
+        openYear.setStartDate(LocalDate.of(date.getYear(), 1, 1));
+        openYear.setEndDate(LocalDate.of(date.getYear(), 12, 31));
+        openYear.setStatus(FiscalYearStatus.OPEN);
+        fiscalYearService.createFiscalYear(openYear);
     }
 }

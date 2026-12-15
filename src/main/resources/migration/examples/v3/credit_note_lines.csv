@@ -1,0 +1,2 @@
+source_id,credit_note_source_id,line_number,description,quantity,unit_price,total
+credit-line-001,credit-001,1,Original service returned,1.00,50.00,50.00

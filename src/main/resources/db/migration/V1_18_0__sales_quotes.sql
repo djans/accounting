@@ -1,0 +1,1 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.

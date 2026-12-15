@@ -1,0 +1,5 @@
+source_id,journal_number,journal_date,narrative,reference,status,posted_date,posted_by
+invoice-journal,EX-JE-001,2026-07-01,Invoice posting,EX-INV-001,POSTED,2026-07-01T10:00:00,sample
+bill-journal,EX-JE-002,2026-07-02,Bill posting,EX-BILL-001,POSTED,2026-07-02T10:00:00,sample
+payment-journal,EX-JE-003,2026-07-31,Customer payment posting,EX-INV-001,POSTED,2026-07-31T10:00:00,sample
+bill-payment-journal,EX-JE-004,2026-07-15,Vendor payment posting,EX-BILL-001,POSTED,2026-07-15T10:00:00,sample

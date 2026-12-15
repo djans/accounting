@@ -187,11 +187,21 @@
                     <div class="stat-card is-accent">
                         <div class="stat-label">Taxes</div>
                         <div class="stat-value"
-                             th:text="${#numbers.formatCurrency(invoice.gstAmount.add(invoice.hstAmount).add(invoice.qstAmount))}">$0</div>
-                        <div class="stat-sub">
+                             th:text="${#numbers.formatCurrency(invoice.gstAmount.add(invoice.hstAmount).add(invoice.qstAmount).add(invoice.otherTaxAmount))}">$0</div>
+                        <div class="stat-sub" th:if="${invoice.taxLines != null and !#lists.isEmpty(invoice.taxLines)}">
+                            <div th:each="taxLine : ${invoice.taxLines}">
+                                <span th:text="${taxLine.taxItemName + ' · ' + taxLine.agencyName}">Tax · Agency</span>
+                                <span th:text="${#numbers.formatCurrency(taxLine.taxAmount)}">$0.00</span>
+                            </div>
+                        </div>
+                        <div class="stat-sub" th:if="${invoice.taxLines == null or #lists.isEmpty(invoice.taxLines)}">
                             TPS/GST <span th:text="${#numbers.formatCurrency(invoice.gstAmount)}"></span>
                             · TVQ/QST <span th:text="${#numbers.formatCurrency(invoice.qstAmount)}"></span>
                             · HST <span th:text="${#numbers.formatCurrency(invoice.hstAmount)}"></span>
+                            <span th:if="${invoice.otherTaxAmount.signum() != 0}">
+                                · <span th:text="#{tax.other}">Other taxes</span>
+                                <span th:text="${#numbers.formatCurrency(invoice.otherTaxAmount)}"></span>
+                            </span>
                         </div>
                     </div>
                     <div class="stat-card is-success">
@@ -256,7 +266,7 @@
                     <tr th:each="attachment : ${attachments}">
                         <td th:text="${attachment.filename}">document.pdf</td>
                         <td th:text="${attachment.contentLength + ' bytes'}">0 bytes</td>
-                        <td>
+                        <td><div class="d-flex gap-2">
                             <a th:href="@{/invoices/{invoiceId}/attachments/{attachmentId}(invoiceId=${invoice.id},attachmentId=${attachment.id})}"
                                class="btn-portal btn-icon-action btn-icon-download"
                                data-download-progress="fetch"
@@ -266,7 +276,8 @@
                                 <i class="bi bi-download" aria-hidden="true"></i>
                                 <span class="invoice-submit-spinner" data-download-spinner aria-hidden="true" hidden></span>
                             </a>
-                            <form th:action="@{/invoices/{invoiceId}/attachments/{attachmentId}/delete(invoiceId=${invoice.id},attachmentId=${attachment.id})}"
+                            <form th:if="${invoice.status.name() == 'DRAFT'}"
+                                  th:action="@{/invoices/{invoiceId}/attachments/{attachmentId}/delete(invoiceId=${invoice.id},attachmentId=${attachment.id})}"
                                   method="post" style="display:inline">
                                 <button type="submit" class="btn-portal btn-icon-action btn-icon-delete"
                                         data-bs-toggle="tooltip" data-bs-placement="top"
@@ -275,7 +286,31 @@
                                     <i class="bi bi-trash" aria-hidden="true"></i>
                                 </button>
                             </form>
-                        </td>
+                        </div></td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="portal-card">
+                <h3 class="portal-card-title" th:text="#{documents.audit.title}">Document history</h3>
+                <div th:if="${#lists.isEmpty(documentHistory)}" class="empty-state"
+                     th:text="#{documents.audit.empty}">No document activity has been recorded.</div>
+                <table th:if="${not #lists.isEmpty(documentHistory)}" class="table-portal">
+                    <thead><tr>
+                        <th th:text="#{documents.audit.date}">Date and time</th>
+                        <th th:text="#{documents.audit.action}">Action</th>
+                        <th th:text="#{documents.audit.actor}">Actor</th>
+                        <th th:text="#{documents.audit.file}">File</th>
+                        <th th:text="#{documents.audit.integrity}">SHA-256</th>
+                    </tr></thead>
+                    <tbody>
+                    <tr th:each="event : ${documentHistory}">
+                        <td th:text="${#temporals.format(event.occurredAt, 'yyyy-MM-dd HH:mm')}">2026-01-01 09:00</td>
+                        <td th:text="${#messages.msg('documents.audit.event.' + event.eventType.name())}">Uploaded</td>
+                        <td th:text="${event.actor}">user@example.test</td>
+                        <td th:text="${event.filename != null ? event.filename : '—'}">document.pdf</td>
+                        <td th:text="${event.contentSha256 != null ? event.contentSha256 : '—'}">—</td>
                     </tr>
                     </tbody>
                 </table>

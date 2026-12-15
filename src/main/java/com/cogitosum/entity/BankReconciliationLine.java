@@ -9,7 +9,7 @@ import java.time.LocalDate;
 @Table(name = "bank_reconciliation_report_lines",
         uniqueConstraints = @UniqueConstraint(
                 name = "uk_bank_reconciliation_report_journal_entry",
-                columnNames = "journal_entry_id"))
+                columnNames = {"session_id", "journal_entry_id"}))
 public class BankReconciliationLine {
 
     @Id
@@ -20,7 +20,7 @@ public class BankReconciliationLine {
     @JoinColumn(name = "session_id", nullable = false)
     private BankReconciliationSession session;
 
-    @Column(name = "journal_entry_id", nullable = false, unique = true)
+    @Column(name = "journal_entry_id", nullable = false)
     private Long journalEntryId;
 
     @Enumerated(EnumType.STRING)
@@ -41,6 +41,36 @@ public class BankReconciliationLine {
 
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal amount;
+
+    @Column(name = "statement_transaction_id")
+    private Long statementTransactionId;
+
+    @Column(name = "statement_transaction_date")
+    private LocalDate statementTransactionDate;
+
+    @Column(name = "statement_description", length = 1000)
+    private String statementDescription;
+
+    @Column(name = "statement_reference", length = 500)
+    private String statementReference;
+
+    @Column(name = "statement_fit_id", length = 255)
+    private String statementFitId;
+
+    @Column(name = "statement_source_hash", length = 64)
+    private String statementSourceHash;
+
+    @Column(name = "statement_amount", precision = 19, scale = 2)
+    private BigDecimal statementAmount;
+
+    @Column(name = "source_document_type", length = 32)
+    private String sourceDocumentType;
+
+    @Column(name = "source_document_id")
+    private Long sourceDocumentId;
+
+    @Column(name = "source_status_before", length = 32)
+    private String sourceStatusBefore;
 
     public Long getId() {
         return id;
@@ -108,5 +138,85 @@ public class BankReconciliationLine {
 
     public void setAmount(BigDecimal amount) {
         this.amount = amount;
+    }
+
+    public Long getStatementTransactionId() {
+        return statementTransactionId;
+    }
+
+    public void setStatementTransactionId(Long statementTransactionId) {
+        this.statementTransactionId = statementTransactionId;
+    }
+
+    public LocalDate getStatementTransactionDate() {
+        return statementTransactionDate;
+    }
+
+    public void setStatementTransactionDate(LocalDate statementTransactionDate) {
+        this.statementTransactionDate = statementTransactionDate;
+    }
+
+    public String getStatementDescription() {
+        return statementDescription;
+    }
+
+    public void setStatementDescription(String statementDescription) {
+        this.statementDescription = statementDescription;
+    }
+
+    public String getStatementReference() {
+        return statementReference;
+    }
+
+    public void setStatementReference(String statementReference) {
+        this.statementReference = statementReference;
+    }
+
+    public String getStatementFitId() {
+        return statementFitId;
+    }
+
+    public void setStatementFitId(String statementFitId) {
+        this.statementFitId = statementFitId;
+    }
+
+    public String getStatementSourceHash() {
+        return statementSourceHash;
+    }
+
+    public void setStatementSourceHash(String statementSourceHash) {
+        this.statementSourceHash = statementSourceHash;
+    }
+
+    public BigDecimal getStatementAmount() {
+        return statementAmount;
+    }
+
+    public void setStatementAmount(BigDecimal statementAmount) {
+        this.statementAmount = statementAmount;
+    }
+
+    public String getSourceDocumentType() {
+        return sourceDocumentType;
+    }
+
+    public void setSourceDocumentType(String sourceDocumentType) {
+        this.sourceDocumentType = sourceDocumentType;
+    }
+
+    public Long getSourceDocumentId() {
+        return sourceDocumentId;
+    }
+
+    public void setSourceDocumentId(Long sourceDocumentId) {
+        this.sourceDocumentId = sourceDocumentId;
+    }
+
+    public String getSourceStatusBefore() {
+        return sourceStatusBefore;
+    }
+
+    public void setSourceStatusBefore(String sourceStatusBefore) {
+        this.sourceStatusBefore = sourceStatusBefore;
     }
 }

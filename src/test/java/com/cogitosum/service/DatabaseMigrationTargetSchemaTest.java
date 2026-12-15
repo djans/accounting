@@ -44,6 +44,30 @@ class DatabaseMigrationTargetSchemaTest {
         }
     }
 
+    @Test
+    void resetDropsCustomTablesAndRecreatesTheTemporaryPreviewSchema() throws Exception {
+        DataSource dataSource = sqliteDataSource(tempDir.resolve("custom-reset.sqlite"));
+        try (Connection connection = dataSource.getConnection();
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE custom_data (id INTEGER PRIMARY KEY, value TEXT)");
+            statement.execute("INSERT INTO custom_data (id, value) VALUES (1, 'custom')");
+        }
+        DatabaseSchemaResetService resetService = new DatabaseSchemaResetService(
+                dataSource, new DatabaseSchemaVersionService(dataSource));
+
+        try (Connection connection = dataSource.getConnection()) {
+            assertTrue(resetService.recreateSchema(connection) > 0);
+            try (var statement = connection.createStatement()) {
+                try (var customTable = statement.executeQuery(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'custom_data'")) {
+                    customTable.next();
+                    assertEquals(0, customTable.getInt(1));
+                }
+                statement.executeQuery("SELECT token_hash, encrypted_package FROM migration_import_previews");
+            }
+        }
+    }
+
     private DriverManagerDataSource sqliteDataSource(Path path) {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.sqlite.JDBC");

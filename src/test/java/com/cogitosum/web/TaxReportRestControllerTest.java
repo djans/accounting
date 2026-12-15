@@ -3,6 +3,7 @@ package com.cogitosum.web;
 import com.cogitosum.controller.TaxReportRestController;
 import com.cogitosum.entity.TaxAgency;
 import com.cogitosum.entity.TaxCode;
+import com.cogitosum.dto.TaxFilingPeriodDTO;
 import com.cogitosum.service.TaxAgencyService;
 import com.cogitosum.service.TaxCodeService;
 import com.cogitosum.service.TaxFilingService;
@@ -89,11 +90,14 @@ class TaxReportRestControllerTest {
         period.setTaxItc(java.math.BigDecimal.ZERO);
         period.setNetOwing(java.math.BigDecimal.ZERO);
 
-        when(filingService.getAll()).thenReturn(List.of(period));
+        when(filingService.getApiPeriods(null)).thenReturn(List.of(new TaxFilingPeriodDTO(
+                42L, 1L, "CRA", "Canada Revenue Agency", null, null,
+                com.cogitosum.entity.TaxFilingStatus.OPEN, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, null, null, null, List.of())));
 
         mockMvc.perform(get("/api/tax/periods").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].agency.code").value("CRA"))
+                .andExpect(jsonPath("$[0].agencyCode").value("CRA"))
                 .andExpect(jsonPath("$[0].status").value("OPEN"));
     }
 
@@ -110,13 +114,17 @@ class TaxReportRestControllerTest {
         period.setNetOwing(java.math.BigDecimal.ZERO);
 
         when(filingService.getById(99L)).thenReturn(java.util.Optional.of(period));
+        when(filingService.getApiPeriod(99L)).thenReturn(java.util.Optional.of(new TaxFilingPeriodDTO(
+                99L, 1L, "CRA", "Canada Revenue Agency", null, null,
+                com.cogitosum.entity.TaxFilingStatus.FILED, java.math.BigDecimal.ZERO,
+                java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO, null, null, null, null, List.of())));
         when(filingService.getReturnLineBreakdown(period)).thenReturn(List.of());
         when(filingService.getTaxReturnRows(period, List.of())).thenReturn(List.of());
         when(filingService.hasUnmappedReturnLineAmounts(period, List.of())).thenReturn(false);
 
         mockMvc.perform(get("/api/tax/periods/99").accept(MediaType.APPLICATION_JSON))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.period.agency.code").value("CRA"))
+                .andExpect(jsonPath("$.period.agencyCode").value("CRA"))
                 .andExpect(jsonPath("$.period.status").value("FILED"))
                 .andExpect(jsonPath("$.collectedDetail").isArray())
                 .andExpect(jsonPath("$.itcDetail").isArray())

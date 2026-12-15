@@ -4,6 +4,7 @@ import com.cogitosum.service.AccountingReportService;
 import com.cogitosum.service.BillingReportService;
 import com.cogitosum.service.CurrentCompanyContext;
 import com.cogitosum.service.FinancialStatementsPdfService;
+import com.cogitosum.service.VendorAgingReportService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
@@ -27,6 +28,7 @@ public class ReportWebController {
     @Autowired private AccountingReportService accountingReportService;
     @Autowired private FinancialStatementsPdfService financialStatementsPdfService;
     @Autowired private CurrentCompanyContext companyContext;
+    @Autowired private VendorAgingReportService vendorAgingReportService;
 
     @GetMapping("/billing")
     public String billing(
@@ -35,7 +37,7 @@ public class ReportWebController {
             Model model) {
 
         LocalDate end = endDate != null ? endDate : LocalDate.now();
-        LocalDate start = startDate != null ? startDate : end.withDayOfYear(1);
+        LocalDate start = startDate != null ? startDate : fiscalYearStart(end);
 
         model.addAttribute("startDate", start);
         model.addAttribute("endDate", end);
@@ -56,6 +58,18 @@ public class ReportWebController {
             model.addAttribute("agingSummary", agingReport.customers());
             model.addAttribute("active", "aging-summary");
             return "reports/aging";
+    }
+
+    @GetMapping("/vendor-aging")
+    public String vendorAging(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
+            Model model) {
+        VendorAgingReportService.AgingReport report = vendorAgingReportService.getAgingReport(asOf);
+        model.addAttribute("asOf", report.asOf());
+        model.addAttribute("aging", report.totals());
+        model.addAttribute("agingSummary", report.vendors());
+        model.addAttribute("active", "vendor-aging");
+        return "reports/vendor-aging";
     }
 
     @GetMapping("/accounting")
@@ -160,8 +174,23 @@ public class ReportWebController {
     private ReportDates resolveDates(LocalDate asOf, LocalDate startDate, LocalDate endDate) {
         LocalDate reportDate = asOf != null ? asOf : (endDate != null ? endDate : LocalDate.now());
         LocalDate periodEnd = endDate != null ? endDate : reportDate;
-        LocalDate periodStart = startDate != null ? startDate : periodEnd.withDayOfYear(1);
+        LocalDate periodStart = startDate != null ? startDate : fiscalYearStart(periodEnd);
+        if (periodStart.isAfter(periodEnd)) {
+            throw new IllegalArgumentException("The income statement start date must not be after its end date");
+        }
+        if (periodEnd.isAfter(reportDate)) {
+            throw new IllegalArgumentException("The income statement end date must not be after the report date");
+        }
         return new ReportDates(reportDate, periodStart, periodEnd);
+    }
+
+    private LocalDate fiscalYearStart(LocalDate date) {
+        int month = companyContext.requireCompany().getFiscalYearStartMonth();
+        if (month < 1 || month > 12) {
+            throw new IllegalStateException("The company's fiscal year start month is invalid");
+        }
+        LocalDate start = LocalDate.of(date.getYear(), month, 1);
+        return start.isAfter(date) ? start.minusYears(1) : start;
     }
 
     private record ReportDates(LocalDate asOf, LocalDate startDate, LocalDate endDate) {

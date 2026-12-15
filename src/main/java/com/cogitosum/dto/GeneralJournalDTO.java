@@ -1,6 +1,7 @@
 package com.cogitosum.dto;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public class GeneralJournalDTO {
@@ -10,6 +11,8 @@ public class GeneralJournalDTO {
     private String narrative;
     private String reference;
     private String status;
+    private LocalDateTime postedDate;
+    private String postedBy;
     private List<JournalEntryDTO> entries;
 
     // Getters and Setters
@@ -61,6 +64,22 @@ public class GeneralJournalDTO {
         this.status = status;
     }
 
+    public LocalDateTime getPostedDate() {
+        return postedDate;
+    }
+
+    public void setPostedDate(LocalDateTime postedDate) {
+        this.postedDate = postedDate;
+    }
+
+    public String getPostedBy() {
+        return postedBy;
+    }
+
+    public void setPostedBy(String postedBy) {
+        this.postedBy = postedBy;
+    }
+
     public List<JournalEntryDTO> getEntries() {
         return entries;
     }
@@ -69,4 +88,3 @@ public class GeneralJournalDTO {
         this.entries = entries;
     }
 }
-

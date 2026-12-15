@@ -1,6 +1,7 @@
 package com.cogitosum.service;
 
 import com.cogitosum.entity.DocumentAttachment;
+import com.cogitosum.entity.DocumentAuditEventType;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayOutputStream;
@@ -24,11 +25,17 @@ public class InvoicePdfBundleService {
 
     private final InvoicePdfService invoicePdfService;
     private final DocumentAttachmentService attachmentService;
+    private final DocumentAuditService auditService;
+    private final CurrentCompanyContext companyContext;
 
     public InvoicePdfBundleService(InvoicePdfService invoicePdfService,
-                                   DocumentAttachmentService attachmentService) {
+                                   DocumentAttachmentService attachmentService,
+                                   DocumentAuditService auditService,
+                                   CurrentCompanyContext companyContext) {
         this.invoicePdfService = invoicePdfService;
         this.attachmentService = attachmentService;
+        this.auditService = auditService;
+        this.companyContext = companyContext;
     }
 
     public Download download(List<Long> requestedInvoiceIds) {
@@ -62,6 +69,10 @@ public class InvoicePdfBundleService {
                     .orElseThrow(() -> new IllegalArgumentException(
                             "One or more selected invoices are unavailable"));
             totalBytes = addFile(files, entryNames, invoicePdf.filename(), invoicePdf.content(), totalBytes);
+            auditService.record(companyContext.requireCompany(), DocumentAuditEventType.INVOICE_PDF_EXPORTED,
+                    "INVOICE_PDF_EXPORT", invoiceId, invoiceId, null, invoicePdf.filename(),
+                    "application/pdf", (long) invoicePdf.content().length,
+                    DocumentAuditService.sha256(invoicePdf.content()));
 
             String invoiceFolder = safePathPart(invoicePdf.filename().replaceFirst("\\.pdf$", ""));
             for (DocumentAttachment attachment : attachmentService.listInvoiceAttachments(invoiceId)) {

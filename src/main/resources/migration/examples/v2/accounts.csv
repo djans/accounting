@@ -1,0 +1,9 @@
+source_id,account_number,account_name,account_type,description,is_active,category,parent_account_source_id
+account-bank,1000,Operating bank,ASSET,Sample bank account,true,BANK,
+account-ar,1100,Accounts receivable,ASSET,Customer balances,true,ACCOUNTS_RECEIVABLE,
+account-itc,1300,GST recoverable,ASSET,Input tax credits,true,OTHER_CURRENT_ASSET,
+account-ap,2000,Accounts payable,LIABILITY,Vendor balances,true,ACCOUNTS_PAYABLE,
+account-tax,2310,GST payable,LIABILITY,Collected GST,true,OTHER_CURRENT_LIABILITY,
+account-revenue,4000,Service revenue,REVENUE,Consulting revenue,true,INCOME,
+account-expense,5000,Operating expenses,EXPENSE,Expense parent,true,EXPENSE,
+account-office,5010,Office supplies,EXPENSE,Office supplies,true,EXPENSE,account-expense

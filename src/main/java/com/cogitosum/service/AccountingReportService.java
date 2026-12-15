@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -156,6 +157,9 @@ public class AccountingReportService {
         if (periodStart.isAfter(periodEnd)) {
             throw new IllegalArgumentException("The income statement start date must not be after its end date");
         }
+        if (periodEnd.isAfter(asOf)) {
+            throw new IllegalArgumentException("The income statement end date must not be after the report date");
+        }
         Long companyId = companyContext.requireCompanyId();
         List<ChartOfAccount> accounts =
                 chartOfAccountRepository.findAllByCompanyIdOrderByAccountNumberAsc(companyId);
@@ -172,17 +176,45 @@ public class AccountingReportService {
                 aggregateMovements(withoutClosingJournals(inPeriod, closingJournalNumbers));
 
         Map<String, Object> reports = new LinkedHashMap<>();
-        reports.put("trialBalance", datedTrialBalance(accounts, throughDate, postCloseMovements));
+        reports.put("trialBalance", datedTrialBalance(accounts, postCloseMovements, asOf));
         reports.put("trialBalanceBeforeClose",
-                datedTrialBalance(accounts, withoutClosingJournals(throughDate, closingJournalNumbers),
-                        preCloseMovements));
-        reports.put("balanceSheet", datedBalanceSheet(accounts, postCloseMovements));
+                datedTrialBalance(accounts, preCloseMovements, asOf));
+        reports.put("balanceSheet", datedBalanceSheet(accounts, postCloseMovements, asOf));
         reports.put("incomeStatement", datedIncomeStatement(accounts, incomeMovements));
         return reports;
     }
 
-    private Map<String, Object> datedTrialBalance(List<ChartOfAccount> accounts, List<JournalEntry> entries,
-                                                   Map<Long, AccountMovements> movements) {
+    @Transactional(readOnly = true)
+    public Map<Long, BigDecimal> getIncomeAccountBalances(LocalDate periodStart, LocalDate periodEnd) {
+        if (periodStart == null || periodEnd == null || periodStart.isAfter(periodEnd)) {
+            throw new IllegalArgumentException("A valid income statement date range is required");
+        }
+        Long companyId = companyContext.requireCompanyId();
+        List<JournalEntry> throughDate = journalEntryRepository.findReportEntriesThroughDate(
+                companyId, List.of(JournalStatus.POSTED, JournalStatus.REVERSED), periodEnd);
+        List<JournalEntry> inPeriod = journalEntryRepository.findReportEntriesBetweenDates(
+                companyId, List.of(JournalStatus.POSTED, JournalStatus.REVERSED), periodStart, periodEnd);
+        Map<Long, String> closingJournalNumbers = closingJournalNumbers(throughDate);
+        Map<Long, AccountMovements> movements =
+                aggregateMovements(withoutClosingJournals(inPeriod, closingJournalNumbers));
+
+        Map<Long, BigDecimal> balances = new LinkedHashMap<>();
+        for (ChartOfAccount account : chartOfAccountRepository.findAllByCompanyIdOrderByAccountNumberAsc(companyId)) {
+            if (account.getAccountType() != AccountType.REVENUE
+                    && account.getAccountType() != AccountType.EXPENSE) {
+                continue;
+            }
+            AccountMovements amount = movements.get(account.getId());
+            if (amount != null) {
+                balances.put(account.getId(),
+                        calculateBalance(account.getAccountType(), amount.debit, amount.credit));
+            }
+        }
+        return balances;
+    }
+
+    private Map<String, Object> datedTrialBalance(List<ChartOfAccount> accounts,
+                                                   Map<Long, AccountMovements> movements, LocalDate asOf) {
         Map<String, Object> result = new LinkedHashMap<>();
         Map<String, Map<String, Object>> rows = new LinkedHashMap<>();
         Map<AccountType, BigDecimal> categoryTotals = new LinkedHashMap<>();
@@ -191,13 +223,12 @@ public class AccountingReportService {
         }
         BigDecimal totalDebits = BigDecimal.ZERO;
         BigDecimal totalCredits = BigDecimal.ZERO;
-        for (JournalEntry entry : entries) {
-            totalDebits = totalDebits.add(zero(entry.getDebit()));
-            totalCredits = totalCredits.add(zero(entry.getCredit()));
-        }
         for (ChartOfAccount account : accounts) {
-            AccountMovements amount = movements.getOrDefault(account.getId(), new AccountMovements());
+            AccountMovements amount = withOpeningBalance(
+                    account, movements.get(account.getId()), asOf);
             BigDecimal balance = calculateBalance(account.getAccountType(), amount.debit, amount.credit);
+            totalDebits = totalDebits.add(amount.debit);
+            totalCredits = totalCredits.add(amount.credit);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("accountId", account.getId());
             row.put("accountNumber", account.getAccountNumber());
@@ -220,13 +251,15 @@ public class AccountingReportService {
     }
 
     private Map<String, Object> datedBalanceSheet(List<ChartOfAccount> accounts,
-                                                   Map<Long, AccountMovements> movements) {
+                                                   Map<Long, AccountMovements> movements, LocalDate asOf) {
         Map<String, Object> result = new LinkedHashMap<>();
-        AccountSection assets = datedSection(accounts, movements, AccountType.ASSET, AccountType.CONTRA_ASSET);
-        AccountSection liabilities = datedSection(accounts, movements, AccountType.LIABILITY, AccountType.CONTRA_LIABILITY);
-        AccountSection equity = datedSection(accounts, movements, AccountType.EQUITY);
-        AccountSection revenue = datedSection(accounts, movements, AccountType.REVENUE);
-        AccountSection expenses = datedSection(accounts, movements, AccountType.EXPENSE);
+        AccountSection assets = datedSection(accounts, movements, asOf, true,
+                AccountType.ASSET, AccountType.CONTRA_ASSET);
+        AccountSection liabilities = datedSection(accounts, movements, asOf, true,
+                AccountType.LIABILITY, AccountType.CONTRA_LIABILITY);
+        AccountSection equity = datedSection(accounts, movements, asOf, true, AccountType.EQUITY);
+        AccountSection revenue = datedSection(accounts, movements, asOf, true, AccountType.REVENUE);
+        AccountSection expenses = datedSection(accounts, movements, asOf, true, AccountType.EXPENSE);
         BigDecimal netIncome = revenue.total.subtract(expenses.total);
         BigDecimal equityAndIncome = equity.total.add(netIncome);
         BigDecimal liabilitiesAndEquity = liabilities.total.add(equityAndIncome);
@@ -245,8 +278,8 @@ public class AccountingReportService {
 
     private Map<String, Object> datedIncomeStatement(List<ChartOfAccount> accounts,
                                                       Map<Long, AccountMovements> movements) {
-        AccountSection revenue = datedSection(accounts, movements, AccountType.REVENUE);
-        AccountSection expenses = datedSection(accounts, movements, AccountType.EXPENSE);
+        AccountSection revenue = datedSection(accounts, movements, null, false, AccountType.REVENUE);
+        AccountSection expenses = datedSection(accounts, movements, null, false, AccountType.EXPENSE);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("revenue", revenue.rows);
         result.put("totalRevenue", revenue.total);
@@ -257,14 +290,18 @@ public class AccountingReportService {
     }
 
     private AccountSection datedSection(List<ChartOfAccount> accounts, Map<Long, AccountMovements> movements,
-                                        AccountType... types) {
+                                        LocalDate asOf, boolean includeOpeningBalance, AccountType... types) {
         AccountSection section = new AccountSection();
         AccountType primaryType = types.length == 0 ? null : types[0];
         for (AccountType type : types) {
             for (ChartOfAccount account : accounts) {
                 if (account.getAccountType() != type) continue;
-                AccountMovements amount = movements.get(account.getId());
-                if (amount == null) continue;
+                AccountMovements rawAmount = movements.get(account.getId());
+                BigDecimal opening = includeOpeningBalance ? openingBalanceAsOf(account, asOf) : BigDecimal.ZERO;
+                if (rawAmount == null && opening.signum() == 0) continue;
+                AccountMovements amount = includeOpeningBalance
+                        ? withOpeningBalance(account, rawAmount, asOf)
+                        : rawAmount;
                 BigDecimal balance = calculateBalance(type, amount.debit, amount.credit);
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("accountId", account.getId());
@@ -277,6 +314,37 @@ public class AccountingReportService {
             }
         }
         return section;
+    }
+
+    private AccountMovements withOpeningBalance(ChartOfAccount account, AccountMovements source, LocalDate asOf) {
+        AccountMovements amount = new AccountMovements();
+        if (source != null) {
+            amount.debit = source.debit;
+            amount.credit = source.credit;
+        }
+        BigDecimal opening = openingBalanceAsOf(account, asOf);
+        if (opening.signum() == 0 || account.getAccountType() == null) {
+            return amount;
+        }
+        boolean debitNormal = switch (account.getAccountType()) {
+            case ASSET, EXPENSE, CONTRA_LIABILITY -> true;
+            case LIABILITY, EQUITY, REVENUE, CONTRA_ASSET -> false;
+        };
+        boolean openingIsDebit = opening.signum() > 0 == debitNormal;
+        if (openingIsDebit) {
+            amount.debit = amount.debit.add(opening.abs());
+        } else {
+            amount.credit = amount.credit.add(opening.abs());
+        }
+        return amount;
+    }
+
+    private BigDecimal openingBalanceAsOf(ChartOfAccount account, LocalDate asOf) {
+        if (account.getOpeningBalance() == null
+                || account.getOpeningBalanceDate() != null && account.getOpeningBalanceDate().isAfter(asOf)) {
+            return BigDecimal.ZERO;
+        }
+        return account.getOpeningBalance();
     }
 
     private Map<Long, AccountMovements> aggregateMovements(List<JournalEntry> entries) {
@@ -347,6 +415,8 @@ public class AccountingReportService {
         List<JournalEntry> entries = journalEntryRepository.findByJournalCompanyIdAndAccountId(
                 companyContext.requireCompanyId(), accountId);
         return entries.stream()
+                .filter(entry -> entry.getJournal().getStatus() == JournalStatus.POSTED
+                        || entry.getJournal().getStatus() == JournalStatus.REVERSED)
                 .filter(entry -> from == null || !entry.getJournal().getJournalDate().isBefore(from))
                 .filter(entry -> to == null || !entry.getJournal().getJournalDate().isAfter(to))
                 .map(e -> {
@@ -438,20 +508,20 @@ public class AccountingReportService {
                 account.get("accountNumber"),
                 account.get("accountName"),
                 account.get("accountType"),
-                account.get("debitBalance"),
-                account.get("creditBalance"),
-                account.get("balance")));
+                formatMoney(account.get("debitBalance")),
+                formatMoney(account.get("creditBalance")),
+                formatMoney(account.get("balance"))));
         }
         
         csv.append(String.format(",Totals,,%s,%s,\n", 
-            trialBalance.get("totalDebits"), 
-            trialBalance.get("totalCredits")));
+            formatMoney(trialBalance.get("totalDebits")),
+            formatMoney(trialBalance.get("totalCredits"))));
         
         Map<AccountType, BigDecimal> categoryTotals = (Map<AccountType, BigDecimal>) trialBalance.get("categoryTotals");
         if (categoryTotals != null) {
-            csv.append(String.format(",Total Assets,,,%s\n", categoryTotals.get(AccountType.ASSET)));
-            csv.append(String.format(",Total Liabilities,,,%s\n", categoryTotals.get(AccountType.LIABILITY)));
-            csv.append(String.format(",Total Equity,,,%s\n", categoryTotals.get(AccountType.EQUITY)));
+            csv.append(String.format(",Total Assets,,,%s\n", formatMoney(categoryTotals.get(AccountType.ASSET))));
+            csv.append(String.format(",Total Liabilities,,,%s\n", formatMoney(categoryTotals.get(AccountType.LIABILITY))));
+            csv.append(String.format(",Total Equity,,,%s\n", formatMoney(categoryTotals.get(AccountType.EQUITY))));
         }
         
         return csv.toString();
@@ -470,21 +540,22 @@ public class AccountingReportService {
         
         List<Map<String, Object>> equity = (List<Map<String, Object>>) bs.get("equity");
         for (Map<String, Object> row : equity) {
-            csv.append(String.format("EQUITY,\"%s\",\"%s\",%s\n", row.get("accountNumber"), row.get("accountName"), row.get("balance")));
+            csv.append(String.format("EQUITY,\"%s\",\"%s\",%s\n", row.get("accountNumber"), row.get("accountName"), formatMoney(row.get("balance"))));
         }
-        csv.append(String.format("EQUITY,,\"Net Income (Current Year)\",%s\n", bs.get("netIncome")));
-        csv.append(String.format("EQUITY,,\"Total Equity\",%s\n", bs.get("totalEquityPlusNetIncome")));
+        csv.append(String.format("EQUITY,,\"Net Income (Current Year)\",%s\n", formatMoney(bs.get("netIncome"))));
+        csv.append(String.format("EQUITY,,\"Total Equity\",%s\n", formatMoney(bs.get("totalEquityPlusNetIncome"))));
         
-        csv.append(String.format(",,\"Total Liabilities + Equity\",%s\n", bs.get("totalLiabilitiesAndEquity")));
+        csv.append(String.format(",,\"Total Liabilities + Equity\",%s\n", formatMoney(bs.get("totalLiabilitiesAndEquity"))));
         
         return csv.toString();
     }
 
     private void appendSectionToCsv(StringBuilder csv, String sectionName, List<Map<String, Object>> rows, BigDecimal total) {
         for (Map<String, Object> row : rows) {
-            csv.append(String.format("%s,\"%s\",\"%s\",%s\n", sectionName, row.get("accountNumber"), row.get("accountName"), row.get("balance")));
+            csv.append(String.format("%s,\"%s\",\"%s\",%s\n", sectionName, row.get("accountNumber"),
+                    row.get("accountName"), formatMoney(row.get("balance"))));
         }
-        csv.append(String.format("%s,,\"Total %s\",%s\n", sectionName, sectionName, total));
+        csv.append(String.format("%s,,\"Total %s\",%s\n", sectionName, sectionName, formatMoney(total)));
     }
 
     public String generateIncomeStatementCsv() {
@@ -498,7 +569,7 @@ public class AccountingReportService {
         appendSectionToCsv(csv, "REVENUE", (List<Map<String, Object>>) is.get("revenue"), (BigDecimal) is.get("totalRevenue"));
         appendSectionToCsv(csv, "EXPENSES", (List<Map<String, Object>>) is.get("expenses"), (BigDecimal) is.get("totalExpenses"));
         
-        csv.append(String.format(",,\"Net Income\",%s\n", is.get("netIncome")));
+        csv.append(String.format(",,\"Net Income\",%s\n", formatMoney(is.get("netIncome"))));
         
         return csv.toString();
     }
@@ -623,14 +694,14 @@ public class AccountingReportService {
         appendDatedSectionTxt(txt, "ASSETS", balanceSheet.get("assets"), balanceSheet.get("totalAssets"));
         appendDatedSectionTxt(txt, "LIABILITIES", balanceSheet.get("liabilities"), balanceSheet.get("totalLiabilities"));
         appendDatedSectionTxt(txt, "EQUITY", balanceSheet.get("equity"), balanceSheet.get("totalEquity"));
-        txt.append("Net income (unclosed): ").append(balanceSheet.get("netIncome")).append("\n")
+        txt.append("Net income (unclosed): ").append(formatMoney(balanceSheet.get("netIncome"))).append("\n")
                 .append("Total liabilities and equity: ")
-                .append(balanceSheet.get("totalLiabilitiesAndEquity")).append("\n\n");
+                .append(formatMoney(balanceSheet.get("totalLiabilitiesAndEquity"))).append("\n\n");
         Map<String, Object> income = castReportMap(reports.get("incomeStatement"));
         txt.append("INCOME STATEMENT\n");
         appendDatedSectionTxt(txt, "REVENUE", income.get("revenue"), income.get("totalRevenue"));
         appendDatedSectionTxt(txt, "EXPENSES", income.get("expenses"), income.get("totalExpenses"));
-        txt.append("Net income: ").append(income.get("netIncome")).append('\n');
+        txt.append("Net income: ").append(formatMoney(income.get("netIncome"))).append('\n');
         return txt.toString();
     }
 
@@ -646,12 +717,12 @@ public class AccountingReportService {
         if (rows != null) {
             for (Map<String, Object> row : rows.values()) {
                 txt.append(row.get("accountNumber")).append(" | ").append(row.get("accountName")).append(" | ")
-                        .append(row.get("accountType")).append(" | Dr ").append(row.get("debitBalance"))
-                        .append(" | Cr ").append(row.get("creditBalance")).append('\n');
+                        .append(row.get("accountType")).append(" | Dr ").append(formatMoney(row.get("debitBalance")))
+                        .append(" | Cr ").append(formatMoney(row.get("creditBalance"))).append('\n');
             }
         }
-        txt.append("Debits: ").append(trialBalance.get("totalDebits"))
-                .append(" | Credits: ").append(trialBalance.get("totalCredits")).append("\n\n");
+        txt.append("Debits: ").append(formatMoney(trialBalance.get("totalDebits")))
+                .append(" | Credits: ").append(formatMoney(trialBalance.get("totalCredits"))).append("\n\n");
     }
 
     @SuppressWarnings("unchecked")
@@ -661,10 +732,17 @@ public class AccountingReportService {
         if (rows != null) {
             for (Map<String, Object> row : rows) {
                 txt.append(row.get("accountNumber")).append(" | ").append(row.get("accountName"))
-                        .append(" | ").append(row.get("balance")).append('\n');
+                        .append(" | ").append(formatMoney(row.get("balance"))).append('\n');
             }
         }
-        txt.append("Total ").append(name).append(": ").append(total).append('\n');
+        txt.append("Total ").append(name).append(": ").append(formatMoney(total)).append('\n');
+    }
+
+    private String formatMoney(Object value) {
+        if (!(value instanceof BigDecimal amount)) {
+            throw new IllegalArgumentException("Financial report amount must be a BigDecimal");
+        }
+        return amount.setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
 
     private String truncate(String text, int length) {

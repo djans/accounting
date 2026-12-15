@@ -11,6 +11,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.util.List;
+
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -48,6 +50,20 @@ class CompanyWebControllerTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Edit company details")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("action=\"/companies/10\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("99 Main Street")));
+    }
+
+    @Test
+    void rendersCompanyRowActionsInHorizontalFlexContainer() throws Exception {
+        when(companyService.getAllCompanies()).thenReturn(List.of(company(10L), company(11L)));
+        when(companyContext.canAdministerCompany(10L)).thenReturn(true);
+        when(companyContext.canAdministerCompany(11L)).thenReturn(true);
+        when(companyContext.isSuperAdmin()).thenReturn(true);
+        when(companyContext.requireCompanyId()).thenReturn(10L);
+
+        mockMvc.perform(get("/companies"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "d-flex justify-content-end align-items-center gap-2")));
     }
 
     @Test

@@ -5,5 +5,7 @@ public enum TaxFilingStatus {
     CALCULATED,
     FILED,
     PAID,
+    REFUNDED,
+    SETTLED,
     CANCELLED
 }

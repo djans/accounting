@@ -8,6 +8,7 @@ import com.cogitosum.service.CustomerService;
 import com.cogitosum.service.CustomerStatementPdfService;
 import com.cogitosum.service.CustomerStatementService;
 import com.cogitosum.service.CreditNoteService;
+import com.cogitosum.service.DocumentAuditService;
 import com.cogitosum.service.DocumentAttachmentService;
 import com.cogitosum.service.InvoiceEmailService;
 import com.cogitosum.service.InvoicePdfBundleService;
@@ -46,6 +47,7 @@ public class InvoiceWebController {
     @Autowired private InvoicePdfService invoicePdfService;
     @Autowired private InvoiceEmailService invoiceEmailService;
     @Autowired private DocumentAttachmentService attachmentService;
+    @Autowired private DocumentAuditService documentAuditService;
     @Autowired private TaxFilingService taxFilingService;
     @Autowired private InvoicePdfBundleService invoicePdfBundleService;
     @Autowired private InvoiceTemplateService invoiceTemplateService;
@@ -95,12 +97,14 @@ public class InvoiceWebController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate) {
         LocalDate effectiveEndDate = endDate == null ? LocalDate.now() : endDate;
+        LocalDate effectiveStartDate = startDate == null
+                ? LocalDate.of(effectiveEndDate.getYear(), 1, 1) : startDate;
         try {
             CustomerStatementService.Statement statement =
-                    customerStatementService.getStatement(customerId, startDate, effectiveEndDate);
+                    customerStatementService.getStatement(customerId, effectiveStartDate, effectiveEndDate);
             byte[] pdf = customerStatementPdfService.createPdf(statement);
             String filename = CustomerStatementPdfService.filenameFor(
-                    statement.customer(), startDate, effectiveEndDate);
+                    statement.customer(), effectiveStartDate, effectiveEndDate);
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_PDF)
                     .cacheControl(CacheControl.noStore().cachePrivate())
@@ -302,6 +306,7 @@ public class InvoiceWebController {
                     model.addAttribute("invoice", inv);
                     model.addAttribute("payments", paymentService.getPaymentsByInvoiceId(id));
                     model.addAttribute("attachments", attachmentService.listInvoiceAttachments(id));
+                    model.addAttribute("documentHistory", documentAuditService.invoiceHistory(id));
                     model.addAttribute("creditNotes", creditNoteService.getInvoiceCreditNotes(id));
                     if (inv.getStatus() == InvoiceStatus.DRAFT) {
                         List<InvoiceTemplateService.TemplateOption> finalTemplates =

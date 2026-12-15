@@ -2,6 +2,8 @@ package com.cogitosum.repository;
 
 import com.cogitosum.entity.Payment;
 import com.cogitosum.entity.PaymentStatus;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -19,6 +21,8 @@ public interface PaymentRepository extends JpaRepository<Payment, Long> {
     List<Payment> findByPaymentDateBetween(LocalDate startDate, LocalDate endDate);
     java.util.List<Payment> findByPaymentMethod(com.cogitosum.entity.PaymentMethod paymentMethod);
     Optional<Payment> findByIdAndCompanyId(Long id, Long companyId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Payment> findLockedByIdAndCompanyId(Long id, Long companyId);
     Optional<Payment> findByCompanyIdAndTransactionId(Long companyId, String transactionId);
     List<Payment> findByCompanyIdAndInvoiceId(Long companyId, Long invoiceId);
     List<Payment> findByCompanyIdAndStatus(Long companyId, PaymentStatus status);

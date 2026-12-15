@@ -3,6 +3,7 @@ package com.cogitosum.service;
 import com.cogitosum.entity.BankReconciliationLine;
 import com.cogitosum.entity.BankReconciliationLineType;
 import com.cogitosum.entity.BankReconciliationSession;
+import com.cogitosum.entity.BankReconciliationStatus;
 import com.cogitosum.entity.Company;
 import com.cogitosum.repository.BankReconciliationLineRepository;
 import com.cogitosum.repository.BankReconciliationSessionRepository;
@@ -89,6 +90,17 @@ public class BankReconciliationReportPdfService {
 
             layout.summaryRow(message(locale, "reconcile.report.beginningBalance"),
                     null, session.getOpeningBalance(), true);
+            String sessionStatus = session.getStatus() == BankReconciliationStatus.REOPENED
+                    ? message(locale, "reconcile.reports.status.reopened")
+                    : message(locale, "reconcile.reports.status.completed");
+            layout.note(message(locale, "reconcile.report.sessionStatus", sessionStatus));
+            if (session.getStatus() == BankReconciliationStatus.REOPENED) {
+                String reopenedDate = session.getReopenedAt() == null
+                        ? message(locale, "reconcile.report.unavailable")
+                        : formatDate(session.getReopenedAt().toLocalDate(), locale);
+                layout.note(message(locale, "reconcile.report.reopened", reopenedDate,
+                        session.getReopenedBy(), session.getReopenReason()));
+            }
             layout.section(message(locale, "reconcile.report.clearedTransactions"));
             appendSection(layout, payments, message(locale, "reconcile.report.chequesAndPayments"), locale);
             appendSection(layout, deposits, message(locale, "reconcile.report.depositsAndCredits"), locale);
@@ -135,6 +147,21 @@ public class BankReconciliationReportPdfService {
                     line.getName(),
                     line.getAmount(),
                     runningBalance);
+            if (line.getStatementTransactionDate() != null || line.getStatementDescription() != null
+                    || line.getStatementReference() != null || line.getStatementFitId() != null
+                    || line.getStatementAmount() != null) {
+                String reference = firstNonBlank(line.getStatementReference(), line.getStatementFitId());
+                layout.note(message(locale, "reconcile.report.statementSource",
+                        formatDate(line.getStatementTransactionDate(), locale),
+                        reference == null ? "" : reference,
+                        line.getStatementDescription() == null ? "" : line.getStatementDescription(),
+                        formatMoney(line.getStatementAmount(), locale)));
+            }
+            if (line.getSourceDocumentType() != null) {
+                layout.note(message(locale, "reconcile.report.sourceDocument",
+                        message(locale, sourceDocumentTypeKey(line.getSourceDocumentType())),
+                        line.getSourceDocumentId(), line.getSourceStatusBefore()));
+            }
         }
         layout.summaryRow(message(locale, "reconcile.report.sectionTotal"),
                 runningBalance, runningBalance, true);
@@ -151,6 +178,35 @@ public class BankReconciliationReportPdfService {
 
     private String message(Locale locale, String key, Object... args) {
         return messageSource.getMessage(key, args, locale);
+    }
+
+    private String sourceDocumentTypeKey(String type) {
+        return switch (type) {
+            case "PAYMENT" -> "reconcile.report.sourceType.customerPayment";
+            case "BILL_PAYMENT" -> "reconcile.report.sourceType.supplierPayment";
+            case "CHEQUE" -> "reconcile.report.sourceType.cheque";
+            default -> throw new IllegalStateException("Unsupported source document in reconciliation report");
+        };
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value.trim();
+            }
+        }
+        return null;
+    }
+
+    private String formatMoney(BigDecimal amount, Locale locale) {
+        if (amount == null) {
+            return "";
+        }
+        NumberFormat format = NumberFormat.getCurrencyInstance(locale);
+        format.setCurrency(java.util.Currency.getInstance("CAD"));
+        format.setMinimumFractionDigits(2);
+        format.setMaximumFractionDigits(2);
+        return format.format(amount).replace('\u00a0', ' ').replace('\u202f', ' ');
     }
 
     private String formatDate(LocalDate date, Locale locale) {

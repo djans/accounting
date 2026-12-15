@@ -1,0 +1,2 @@
+source_id,bill_number,vendor_source_id,bill_date,due_date,status,subtotal,gst_amount,hst_amount,qst_amount,total_amount,opening_paid_amount,tax_regime,notes
+bill-001,EX-BILL-001,vendor-001,2026-07-02,2026-08-01,PARTIALLY_PAID,50.00,2.50,0.00,0.00,52.50,0.00,QC,Sample bill with linked partial payment

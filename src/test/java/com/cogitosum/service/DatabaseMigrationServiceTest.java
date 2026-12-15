@@ -113,7 +113,6 @@ class DatabaseMigrationServiceTest {
         assertEquals("jdbc:mysql://db.example.test:3306/accounting?user=****&password=****",
                 details.jdbcUrl());
         assertEquals("accounting_admin", details.username());
-        assertEquals("secret", details.password());
     }
 
     @Test

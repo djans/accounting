@@ -1,15 +1,24 @@
 package com.cogitosum.repository.jdbc;
 
 import com.cogitosum.entity.Company;
+import com.cogitosum.entity.UserRole;
+import com.cogitosum.repository.CompanyMembershipRepository.Member;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.sqlite.SQLiteDataSource;
 
+import java.nio.file.Path;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcCompanyMembershipRepositoryTest {
+
+    @TempDir
+    Path temporaryDirectory;
 
     @Test
     void loadsPostedJournalEditingSettingForAccessibleCompanies() {
@@ -45,5 +54,44 @@ class JdbcCompanyMembershipRepositoryTest {
         List<Company> companies = new JdbcCompanyMembershipRepository(jdbcTemplate).findCompaniesByUserId(7L);
 
         assertTrue(companies.getFirst().isPostedJournalEditingEnabled());
+    }
+
+    @Test
+    void loadsCompanyUsersFromSqliteWhenDatabaseHasManyCustomTables() {
+        SQLiteDataSource dataSource = new SQLiteDataSource();
+        String databasePath = temporaryDirectory.resolve("company-users.sqlite")
+                .toString().replace('\\', '/');
+        dataSource.setUrl("jdbc:sqlite:" + databasePath);
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        jdbcTemplate.execute("""
+                CREATE TABLE app_users (
+                    id INTEGER PRIMARY KEY, full_name VARCHAR(255), email VARCHAR(255),
+                    enabled BOOLEAN NOT NULL, role VARCHAR(32), short_id VARCHAR(7)
+                )
+                """);
+        jdbcTemplate.execute("""
+                CREATE TABLE user_company_memberships (
+                    user_id INTEGER NOT NULL, company_id INTEGER NOT NULL, role VARCHAR(32),
+                    PRIMARY KEY (user_id, company_id)
+                )
+                """);
+        jdbcTemplate.update("""
+                INSERT INTO app_users (id, full_name, email, enabled, role, short_id)
+                VALUES (1, 'Daniel Jans', 'daniel@example.test', 1, 'ADMIN', 'JAND001')
+                """);
+        jdbcTemplate.update("""
+                INSERT INTO user_company_memberships (user_id, company_id, role)
+                VALUES (1, 7, 'ADMIN')
+                """);
+        for (int index = 0; index < 510; index++) {
+            jdbcTemplate.execute("CREATE TABLE custom_table_" + index + " (id INTEGER PRIMARY KEY)");
+        }
+
+        List<Member> members = new JdbcCompanyMembershipRepository(jdbcTemplate).findMembersByCompanyId(7L);
+
+        assertEquals(1, members.size());
+        assertEquals("Daniel Jans", members.getFirst().fullName());
+        assertEquals(UserRole.ADMIN, members.getFirst().role());
+        assertEquals("JAND001", members.getFirst().shortId());
     }
 }

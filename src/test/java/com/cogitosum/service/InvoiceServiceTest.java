@@ -175,7 +175,7 @@ class InvoiceServiceTest {
             saved.setId(12L);
             return saved;
         });
-        when(invoiceRepository.findByIdAndCompanyId(12L, 1L)).thenReturn(Optional.of(invoice));
+        when(invoiceRepository.findLockedByIdAndCompanyId(12L, 1L)).thenReturn(Optional.of(invoice));
         byte[] pdf = "%PDF-final".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         when(invoicePdfService.createInvoicePdf(invoice, "standard")).thenReturn(pdf);
 
@@ -190,7 +190,7 @@ class InvoiceServiceTest {
     void finalizingDraftPostsItAndStoresTheSelectedPdfTemplate() {
         Invoice invoice = invoice("INV-21", InvoiceStatus.DRAFT, "100.00", "0.00");
         invoice.setId(21L);
-        when(invoiceRepository.findByIdAndCompanyId(21L, 1L)).thenReturn(Optional.of(invoice));
+        when(invoiceRepository.findLockedByIdAndCompanyId(21L, 1L)).thenReturn(Optional.of(invoice));
         when(invoiceRepository.save(invoice)).thenReturn(invoice);
         byte[] pdf = "%PDF-selected".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
         when(invoicePdfService.createInvoicePdf(invoice, "french-template")).thenReturn(pdf);

@@ -31,6 +31,7 @@ class CreditCardChargeServiceTest {
     @Mock private GeneralJournalRepository journals;
     @Mock private BillService billService;
     @Mock private CurrentCompanyContext companyContext;
+    @Mock private TaxCodeService taxCodeService;
 
     private CreditCardChargeService service;
     private Company company;
@@ -42,7 +43,8 @@ class CreditCardChargeServiceTest {
     @BeforeEach
     void setUp() {
         service = new CreditCardChargeService(
-                charges, accounts, vendors, journalService, journals, billService, companyContext);
+                charges, accounts, vendors, journalService, journals, billService, companyContext,
+                taxCodeService, new TaxCalculationService());
         company = new Company();
         company.setId(1L);
         vendor = new Vendor();

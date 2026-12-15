@@ -60,7 +60,7 @@ public class Company {
     private String currency = "CAD";
 
     @Column(nullable = false)
-    private String defaultTaxProvince = "ON";
+    private String defaultTaxProvince = "QC";
 
     @Column(nullable = false)
     private Integer fiscalYearStartMonth = 1;
@@ -82,7 +82,7 @@ public class Company {
             currency = "CAD";
         }
         if (defaultTaxProvince == null || defaultTaxProvince.isBlank()) {
-            defaultTaxProvince = "ON";
+            defaultTaxProvince = "QC";
         }
         if (fiscalYearStartMonth == null) {
             fiscalYearStartMonth = 1;

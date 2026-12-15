@@ -135,6 +135,7 @@ public class ChequeWebController {
                          @RequestParam String chequeNumber, @RequestParam LocalDate chequeDate,
                          @RequestParam Long vendorId, @RequestParam Long bankAccountId,
                          @RequestParam(required = false) String memo,
+                         @RequestParam(required = false) String vendorDocumentReference,
                          @RequestParam(name = "expenseAccountId") List<Long> expenseAccountIds,
                          @RequestParam(name = "expenseAmount") List<BigDecimal> expenseAmounts,
                          @RequestParam(name = "expenseTax", required = false) List<String> expenseTaxes,
@@ -142,8 +143,10 @@ public class ChequeWebController {
                          @RequestParam(name = "expenseCustomerId", required = false) List<Long> expenseCustomerIds,
                          RedirectAttributes ra) {
         try {
-            chequeService.saveDraft(buildCheque(chequeNumber, chequeDate, vendorId, bankAccountId,
-                    memo, expenseAccountIds, expenseAmounts, expenseTaxes, expenseMemos, expenseCustomerIds),
+            WrittenCheque cheque = buildCheque(chequeNumber, chequeDate, vendorId, bankAccountId,
+                    memo, expenseAccountIds, expenseAmounts, expenseTaxes, expenseMemos, expenseCustomerIds);
+            cheque.setVendorDocumentReference(vendorDocumentReference);
+            chequeService.saveDraft(cheque,
                     reissueOfId);
             ra.addFlashAttribute("flashSuccess", message("cheques.flash.draftSaved"));
             return "redirect:/cheques";
@@ -158,6 +161,7 @@ public class ChequeWebController {
                               @RequestParam String chequeNumber, @RequestParam LocalDate chequeDate,
                               @RequestParam Long vendorId, @RequestParam Long bankAccountId,
                               @RequestParam(required = false) String memo,
+                              @RequestParam(required = false) String vendorDocumentReference,
                               @RequestParam(name = "expenseAccountId") List<Long> expenseAccountIds,
                               @RequestParam(name = "expenseAmount") List<BigDecimal> expenseAmounts,
                               @RequestParam(name = "expenseTax", required = false) List<String> expenseTaxes,
@@ -165,8 +169,10 @@ public class ChequeWebController {
                               @RequestParam(name = "expenseCustomerId", required = false) List<Long> expenseCustomerIds,
                               RedirectAttributes ra) {
         try {
-            chequeService.updateDraft(id, buildCheque(chequeNumber, chequeDate, vendorId, bankAccountId,
-                    memo, expenseAccountIds, expenseAmounts, expenseTaxes, expenseMemos, expenseCustomerIds));
+            WrittenCheque cheque = buildCheque(chequeNumber, chequeDate, vendorId, bankAccountId,
+                    memo, expenseAccountIds, expenseAmounts, expenseTaxes, expenseMemos, expenseCustomerIds);
+            cheque.setVendorDocumentReference(vendorDocumentReference);
+            chequeService.updateDraft(id, cheque);
             ra.addFlashAttribute("flashSuccess", message("cheques.flash.draftUpdated"));
         } catch (IllegalArgumentException | IllegalStateException e) {
             ra.addFlashAttribute("flashError", message("cheques.flash.draftUpdateError", e.getMessage()));

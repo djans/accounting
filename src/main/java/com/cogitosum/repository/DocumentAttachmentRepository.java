@@ -3,6 +3,8 @@ package com.cogitosum.repository;
 import com.cogitosum.entity.DocumentAttachment;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -16,4 +18,10 @@ public interface DocumentAttachmentRepository extends JpaRepository<DocumentAtta
     Optional<DocumentAttachment> findByIdAndCompanyIdAndInvoiceId(Long id, Long companyId, Long invoiceId);
 
     Optional<DocumentAttachment> findByIdAndCompanyIdAndBillId(Long id, Long companyId, Long billId);
+
+    long countByCompanyId(Long companyId);
+
+    @Query("select coalesce(sum(attachment.contentLength), 0) "
+            + "from DocumentAttachment attachment where attachment.company.id = :companyId")
+    Long sumContentLengthByCompanyId(@Param("companyId") Long companyId);
 }

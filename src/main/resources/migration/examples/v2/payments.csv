@@ -1,0 +1,2 @@
+source_id,invoice_source_id,bank_account_source_id,ar_account_source_id,amount,payment_date,payment_method,status,transaction_id,notes
+payment-001,invoice-001,account-bank,account-ar,105.00,2026-07-31,BANK_TRANSFER,COMPLETED,EX-PMT-001,Sample customer payment

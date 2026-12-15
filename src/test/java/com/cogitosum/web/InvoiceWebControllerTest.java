@@ -9,6 +9,8 @@ import com.cogitosum.service.InvoicePdfService;
 import com.cogitosum.service.InvoiceService;
 import com.cogitosum.service.InvoiceTemplateService;
 import com.cogitosum.service.TaxFilingService;
+import com.cogitosum.service.CustomerStatementService;
+import com.cogitosum.service.CustomerStatementPdfService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -32,6 +34,8 @@ class InvoiceWebControllerTest {
     private InvoicePdfService invoicePdfService;
     private InvoicePdfBundleService invoicePdfBundleService;
     private InvoiceTemplateService invoiceTemplateService;
+    private CustomerStatementService customerStatementService;
+    private CustomerStatementPdfService customerStatementPdfService;
     private InvoiceWebController controller;
 
     @BeforeEach
@@ -42,6 +46,8 @@ class InvoiceWebControllerTest {
         invoicePdfService = mock(InvoicePdfService.class);
         invoicePdfBundleService = mock(InvoicePdfBundleService.class);
         invoiceTemplateService = mock(InvoiceTemplateService.class);
+        customerStatementService = mock(CustomerStatementService.class);
+        customerStatementPdfService = mock(CustomerStatementPdfService.class);
         when(taxFilingService.getDateFilterPeriods(any(LocalDate.class))).thenReturn(
                 new TaxFilingService.FilterPeriodRanges(
                         new TaxFilingService.DateRange("CRA", LocalDate.of(2026, 10, 1), LocalDate.of(2026, 12, 31)),
@@ -53,6 +59,8 @@ class InvoiceWebControllerTest {
         ReflectionTestUtils.setField(controller, "invoicePdfService", invoicePdfService);
         ReflectionTestUtils.setField(controller, "invoicePdfBundleService", invoicePdfBundleService);
         ReflectionTestUtils.setField(controller, "invoiceTemplateService", invoiceTemplateService);
+        ReflectionTestUtils.setField(controller, "customerStatementService", customerStatementService);
+        ReflectionTestUtils.setField(controller, "customerStatementPdfService", customerStatementPdfService);
     }
 
     @Test
@@ -169,5 +177,70 @@ class InvoiceWebControllerTest {
         assertEquals("invoices/pdf-template-choice", result);
         assertEquals(Boolean.TRUE, model.get("bulkDownload"));
         assertEquals(List.of(4L), model.get("invoiceIds"));
+    }
+
+    @Test
+    void htmlAndPdfStatementsUseTheSameDefaultStartAndEndDates() {
+        LocalDate today = LocalDate.now();
+        LocalDate yearStart = LocalDate.of(today.getYear(), 1, 1);
+        Customer customer = new Customer();
+        customer.setBusinessName("Example Customer");
+        CustomerStatementService.Statement statement = new CustomerStatementService.Statement(
+                customer, yearStart, today, java.math.BigDecimal.ZERO, List.of(), java.math.BigDecimal.ZERO);
+        when(customerStatementService.getStatement(4L, yearStart, today)).thenReturn(statement);
+        when(customerStatementPdfService.createPdf(statement)).thenReturn(new byte[]{1, 2, 3});
+
+        ExtendedModelMap model = new ExtendedModelMap();
+        assertEquals("invoices/statements", controller.customerStatement(4L, null, null, model));
+        assertEquals(yearStart, model.get("startDate"));
+        assertEquals(today, model.get("endDate"));
+
+        org.springframework.http.ResponseEntity<byte[]> response =
+                controller.customerStatementPdf(4L, null, null);
+        assertEquals(200, response.getStatusCode().value());
+        verify(customerStatementService, times(2)).getStatement(4L, yearStart, today);
+    }
+
+    @Test
+    void statementHtmlAndPdfBothRejectReversedDateRanges() {
+        LocalDate start = LocalDate.of(2026, 12, 31);
+        LocalDate end = LocalDate.of(2026, 1, 1);
+        when(customerStatementService.getStatement(4L, start, end))
+                .thenThrow(new IllegalArgumentException("Invalid range"));
+
+        ExtendedModelMap model = new ExtendedModelMap();
+        controller.customerStatement(4L, start, end, model);
+        assertEquals("Invalid range", model.get("statementError"));
+        assertEquals(400, controller.customerStatementPdf(4L, start, end).getStatusCode().value());
+    }
+
+    @Test
+    void statementHtmlAndPdfPreserveInclusiveBoundaryDates() {
+        LocalDate start = LocalDate.of(2026, 1, 1);
+        LocalDate end = LocalDate.of(2026, 12, 31);
+        Customer customer = new Customer();
+        CustomerStatementService.Statement statement = new CustomerStatementService.Statement(
+                customer, start, end, java.math.BigDecimal.ZERO, List.of(), java.math.BigDecimal.ZERO);
+        when(customerStatementService.getStatement(4L, start, end)).thenReturn(statement);
+        when(customerStatementPdfService.createPdf(statement)).thenReturn(new byte[]{1});
+
+        ExtendedModelMap model = new ExtendedModelMap();
+        assertEquals("invoices/statements", controller.customerStatement(4L, start, end, model));
+        assertEquals(start, model.get("startDate"));
+        assertEquals(end, model.get("endDate"));
+        assertEquals(200, controller.customerStatementPdf(4L, start, end).getStatusCode().value());
+        verify(customerStatementService, times(2)).getStatement(4L, start, end);
+    }
+
+    @Test
+    void bulkPdfSelectionRejectsInvoicesUnavailableToTheCurrentCompany() {
+        when(invoiceService.getInvoiceById(99L)).thenReturn(Optional.empty());
+
+        org.springframework.web.server.ResponseStatusException error =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        () -> controller.selectTemplateForPdfs(List.of(99L), new ExtendedModelMap()));
+
+        assertEquals(404, error.getStatusCode().value());
     }
 }

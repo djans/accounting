@@ -1,0 +1,2 @@
+source_id,bill_source_id,line_number,expense_account_source_id,description,quantity,unit_price,total
+bill-line-001,bill-001,1,account-office,Office supplies,1.00,50.00,50.00

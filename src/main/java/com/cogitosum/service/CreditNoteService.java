@@ -6,6 +6,7 @@ import com.cogitosum.entity.CreditNoteLineItem;
 import com.cogitosum.entity.CreditNoteStatus;
 import com.cogitosum.entity.Invoice;
 import com.cogitosum.entity.InvoiceStatus;
+import com.cogitosum.entity.TaxDocumentLine;
 import com.cogitosum.repository.CreditNoteRepository;
 import com.cogitosum.repository.InvoiceRepository;
 import org.springframework.stereotype.Service;
@@ -197,7 +198,50 @@ public class CreditNoteService {
         note.setGstAmount(prorate(invoice.getGstAmount(), subtotal, invoice.getSubtotal()));
         note.setHstAmount(prorate(invoice.getHstAmount(), subtotal, invoice.getSubtotal()));
         note.setQstAmount(prorate(invoice.getQstAmount(), subtotal, invoice.getSubtotal()));
-        note.setTotalAmount(subtotal.add(note.getGstAmount()).add(note.getHstAmount()).add(note.getQstAmount()));
+        List<TaxDocumentLine> taxLines = new ArrayList<>();
+        BigDecimal otherTax = BigDecimal.ZERO;
+        if (invoice.getTaxLines() != null && !invoice.getTaxLines().isEmpty()) {
+            note.setGstAmount(BigDecimal.ZERO);
+            note.setHstAmount(BigDecimal.ZERO);
+            note.setQstAmount(BigDecimal.ZERO);
+            for (TaxDocumentLine source : invoice.getTaxLines()) {
+                TaxDocumentLine line = copyTaxLine(source, note, subtotal, invoice.getSubtotal());
+                taxLines.add(line);
+                switch (TaxCalculationService.component(line.getTaxItemCode())) {
+                    case "GST" -> note.setGstAmount(note.getGstAmount().add(line.getTaxAmount()));
+                    case "HST" -> note.setHstAmount(note.getHstAmount().add(line.getTaxAmount()));
+                    case "QST" -> note.setQstAmount(note.getQstAmount().add(line.getTaxAmount()));
+                    default -> otherTax = otherTax.add(line.getTaxAmount());
+                }
+            }
+        } else {
+            otherTax = prorate(invoice.getOtherTaxAmount(), subtotal, invoice.getSubtotal());
+        }
+        note.setTaxLines(taxLines);
+        note.setOtherTaxAmount(otherTax);
+        note.setTotalAmount(subtotal.add(note.getGstAmount()).add(note.getHstAmount())
+                .add(note.getQstAmount()).add(otherTax));
+    }
+
+    private TaxDocumentLine copyTaxLine(
+            TaxDocumentLine source, CreditNote note, BigDecimal taxableBase, BigDecimal sourceBase) {
+        TaxDocumentLine line = new TaxDocumentLine();
+        line.setCompany(note.getCompany());
+        line.setCreditNote(note);
+        line.setTaxItem(source.getTaxItem());
+        line.setTaxItemCode(source.getTaxItemCode());
+        line.setTaxItemName(source.getTaxItemName());
+        line.setTaxRate(source.getTaxRate());
+        line.setAgencyCode(source.getAgencyCode());
+        line.setAgencyName(source.getAgencyName());
+        line.setPayableAccountNumber(source.getPayableAccountNumber());
+        line.setItcAccountNumber(source.getItcAccountNumber());
+        line.setSalesReturnLine(source.getSalesReturnLine());
+        line.setPurchaseReturnLine(source.getPurchaseReturnLine());
+        line.setSalesTax(true);
+        line.setTaxableBase(taxableBase);
+        line.setTaxAmount(prorate(source.getTaxAmount(), taxableBase, sourceBase));
+        return line;
     }
 
     private BigDecimal prorate(BigDecimal sourceTax, BigDecimal noteSubtotal, BigDecimal sourceSubtotal) {

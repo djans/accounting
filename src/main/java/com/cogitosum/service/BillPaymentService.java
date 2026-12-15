@@ -51,9 +51,14 @@ public class BillPaymentService {
             throw new IllegalArgumentException("Payment amount must be greater than zero");
         }
 
-        Bill bill = billRepository.findByIdAndCompanyId(payment.getBill().getId(), companyId)
+        Bill bill = billRepository.findLockedByIdAndCompanyId(payment.getBill().getId(), companyId)
                 .orElseThrow(() -> new IllegalArgumentException("Bill not found"));
         requireOpenBill(bill);
+        BigDecimal paid = bill.getPaidAmount() == null ? BigDecimal.ZERO : bill.getPaidAmount();
+        BigDecimal total = bill.getTotalAmount() == null ? BigDecimal.ZERO : bill.getTotalAmount();
+        if (paid.add(zero(bill.getCreditedAmount())).add(payment.getAmount()).compareTo(total) > 0) {
+            throw new IllegalArgumentException("Payment exceeds the bill's remaining balance");
+        }
         payment.setCompany(companyContext.requireCompany());
         payment.setBill(bill);
         payment.setBankAccount(resolveAccount(payment.getBankAccount(), companyId));
@@ -111,6 +116,27 @@ public class BillPaymentService {
         return paymentRepository.save(payment);
     }
 
+    @Transactional(readOnly = true)
+    public PaymentStatus getStatusForReconciliation(Long id) {
+        return paymentRepository.findByIdAndCompanyId(id, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Payment not found"))
+                .getStatus();
+    }
+
+    @Transactional
+    public void restoreStatusAfterReconciliationReopen(Long id, PaymentStatus previousStatus) {
+        if (previousStatus != PaymentStatus.PENDING && previousStatus != PaymentStatus.COMPLETED) {
+            throw new IllegalStateException("The saved bill payment status cannot be restored safely");
+        }
+        BillPayment payment = paymentRepository.findLockedByIdAndCompanyId(id, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Payment not found"));
+        if (payment.getStatus() != PaymentStatus.COMPLETED) {
+            throw new IllegalStateException("The bill payment changed after reconciliation and cannot be reopened");
+        }
+        payment.setStatus(previousStatus);
+        paymentRepository.save(payment);
+    }
+
     @Transactional
     public BillPayment refundPayment(Long id) {
         BillPayment payment = paymentRepository.findByIdAndCompanyId(id, companyContext.requireCompanyId())
@@ -143,14 +169,19 @@ public class BillPaymentService {
             throw new IllegalStateException("Bill payment total cannot be negative");
         }
         bill.setPaidAmount(updatedPaid);
-        if (updatedPaid.compareTo(bill.getTotalAmount()) >= 0) {
+        BigDecimal credited = zero(bill.getCreditedAmount());
+        if (updatedPaid.add(credited).compareTo(bill.getTotalAmount()) >= 0) {
             bill.setStatus(BillStatus.PAID);
-        } else if (updatedPaid.signum() > 0) {
+        } else if (updatedPaid.add(credited).signum() > 0) {
             bill.setStatus(BillStatus.PARTIALLY_PAID);
         } else if (bill.getStatus() == BillStatus.PAID || bill.getStatus() == BillStatus.PARTIALLY_PAID) {
             bill.setStatus(BillStatus.RECEIVED);
         }
         billRepository.save(bill);
+    }
+
+    private BigDecimal zero(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 
     private void requireOpenBill(Bill bill) {
@@ -170,12 +201,19 @@ public class BillPaymentService {
 
     private ChartOfAccount resolveAccount(ChartOfAccount account, Long companyId) {
         if (account == null) {
-            return null;
+            throw new IllegalArgumentException("Bank account is required");
         }
         if (account.getId() == null) {
             throw new IllegalArgumentException("Bank account is invalid");
         }
-        return accountRepository.findByIdAndCompanyId(account.getId(), companyId)
+        ChartOfAccount resolved = accountRepository.findByIdAndCompanyId(account.getId(), companyId)
                 .orElseThrow(() -> new IllegalArgumentException("Bank account not found"));
+        if (!Boolean.TRUE.equals(resolved.getActive())
+                || resolved.getAccountType() != com.cogitosum.entity.AccountType.ASSET
+                || resolved.getCategory() != com.cogitosum.entity.AccountCategory.BANK
+                || (resolved.getCurrency() != null && !"CAD".equalsIgnoreCase(resolved.getCurrency()))) {
+            throw new IllegalArgumentException("Bank account must be an active CAD bank account");
+        }
+        return resolved;
     }
 }

@@ -48,6 +48,45 @@ class OfxStatementParserTest {
     }
 
     @Test
+    void extractsAccountIdentityAndCurrencyFromSgmlAndXmlStatements() {
+        String sgml = "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n\n"
+                + "<OFX><BANKMSGSRSV1><STMTRS><CURDEF>CAD"
+                + "<BANKACCTFROM><BANKID>001<ACCTID>ACCT-123</BANKACCTFROM>"
+                + "<BANKTRANLIST><STMTTRN><DTPOSTED>20261010<TRNAMT>1.00"
+                + "<FITID>sgml-1<NAME>Deposit</STMTTRN></BANKTRANLIST></STMTRS></BANKMSGSRSV1></OFX>";
+        String xml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <OFX><BANKMSGSRSV1><STMTTRNRS><STMTRS>
+                  <CURDEF>CAD</CURDEF>
+                  <BANKACCTFROM><BANKID>001</BANKID><ACCTID>ACCT-456</ACCTID></BANKACCTFROM>
+                  <BANKTRANLIST><STMTTRN><DTPOSTED>20261010</DTPOSTED>
+                    <TRNAMT>1.00</TRNAMT><FITID>xml-1</FITID><NAME>Deposit</NAME></STMTTRN>
+                  </BANKTRANLIST>
+                </STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>
+                """;
+
+        var parsedSgml = parser.parseStatement(sgml.getBytes(StandardCharsets.UTF_8));
+        var parsedXml = parser.parseStatement(xml.getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("ACCT-123", parsedSgml.accountId());
+        assertEquals("CAD", parsedSgml.currency());
+        assertEquals("ACCT-456", parsedXml.accountId());
+        assertEquals("CAD", parsedXml.currency());
+    }
+
+    @Test
+    void missingCurrencyAndAccountIdentityRemainUnverifiedMetadata() {
+        String statement = "OFXHEADER:100\nDATA:OFXSGML\n<OFX><BANKTRANLIST><STMTTRN>"
+                + "<DTPOSTED>20261010<TRNAMT>1.00<FITID>no-metadata<NAME>Deposit"
+                + "</STMTTRN></BANKTRANLIST></OFX>";
+
+        var parsed = parser.parseStatement(statement.getBytes(StandardCharsets.UTF_8));
+
+        assertNull(parsed.accountId());
+        assertNull(parsed.currency());
+    }
+
+    @Test
     void rejectsMalformedXmlAndExternalEntities() {
         String malformed = "<OFX><BANKTRANLIST><STMTTRN><DTPOSTED>20260101</DTPOSTED></OFX>";
         assertThrows(IllegalArgumentException.class,

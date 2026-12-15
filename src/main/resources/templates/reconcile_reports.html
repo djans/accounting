@@ -35,6 +35,7 @@
                         <tr>
                             <th th:text="#{reconcile.reports.statementDate}">Statement date</th>
                             <th th:text="#{reconcile.reports.account}">Bank account</th>
+                            <th th:text="#{reconcile.reports.status}">Status</th>
                             <th class="num" th:text="#{reconcile.beginBalance}">Beginning balance</th>
                             <th class="num" th:text="#{reconcile.netAmount}">Cleared activity</th>
                             <th class="num" th:text="#{reconcile.statementEndingBalance}">Ending balance</th>
@@ -48,22 +49,86 @@
                             <td th:text="${reconciliation.bankAccount.accountNumber + ' — ' + reconciliation.bankAccount.accountName}">
                                 1000 — Bank
                             </td>
+                            <td>
+                                <span th:text="${reconciliation.status.name() == 'REOPENED'}
+                                        ? #{reconcile.reports.status.reopened}
+                                        : #{reconcile.reports.status.completed}">Completed</span>
+                                <div th:if="${reconciliation.status.name() == 'REOPENED'}"
+                                     class="small text-muted"
+                                     th:text="${reconciliation.reopenReason}">Correction required</div>
+                            </td>
                             <td class="num" th:text="${#numbers.formatCurrency(reconciliation.openingBalance)}">$0.00</td>
                             <td class="num" th:text="${#numbers.formatCurrency(reconciliation.transactionTotal)}">$0.00</td>
                             <td class="num" th:text="${#numbers.formatCurrency(reconciliation.endingBalance)}">$0.00</td>
                             <td th:text="${#temporals.format(reconciliation.completedAt, 'yyyy-MM-dd')}">2026-09-30</td>
                             <td>
-                                <a th:href="@{/reconcile/sessions/{id}/report.pdf(id=${reconciliation.id})}"
-                                   class="btn-portal btn-icon-action btn-icon-edit"
-                                   data-bs-toggle="tooltip" data-bs-placement="top"
-                                   th:title="#{reconcile.reports.download}"
-                                   th:attr="aria-label=#{reconcile.reports.download}">
-                                    <i class="bi bi-download" aria-hidden="true"></i>
-                                </a>
+                                <div class="d-flex align-items-center gap-2">
+                                    <a th:href="@{/reconcile/sessions/{id}/report.pdf(id=${reconciliation.id})}"
+                                       class="btn-portal btn-icon-action btn-icon-edit"
+                                       data-bs-toggle="tooltip" data-bs-placement="top"
+                                       th:title="#{reconcile.reports.download}"
+                                       th:attr="aria-label=#{reconcile.reports.download}">
+                                        <i class="bi bi-download" aria-hidden="true"></i>
+                                    </a>
+                                    <button th:if="${canReopen and reconciliation.status.name() == 'COMPLETED'
+                                            and reconciliation.reopenStateCaptured}"
+                                            type="button" class="btn-portal btn-icon-action btn-icon-edit"
+                                            data-bs-toggle="tooltip" data-bs-placement="top"
+                                            th:attr="data-reopen-modal-target=${'#reopenReconciliationModal-' + reconciliation.id},
+                                                     aria-label=#{reconcile.reports.reopen},
+                                                     title=#{reconcile.reports.reopen}">
+                                        <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                         </tbody>
                     </table>
+                    <div th:each="reconciliation : ${sessions}"
+                         th:if="${canReopen and reconciliation.status.name() == 'COMPLETED'
+                                 and reconciliation.reopenStateCaptured}"
+                         class="modal fade"
+                         th:id="${'reopenReconciliationModal-' + reconciliation.id}"
+                         tabindex="-1" aria-hidden="true">
+                        <div class="modal-dialog">
+                            <div class="modal-content">
+                                <div class="modal-header">
+                                    <h5 class="modal-title" th:text="#{reconcile.reports.reopen}">Reopen reconciliation</h5>
+                                    <button type="button" class="btn-portal btn-icon-action btn-icon-edit"
+                                            data-bs-dismiss="modal" th:title="#{btn.cancel}"
+                                            th:attr="aria-label=#{btn.cancel}">
+                                        <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                    </button>
+                                </div>
+                                <form th:action="@{/reconcile/sessions/{id}/reopen(id=${reconciliation.id})}"
+                                      method="post">
+                                    <div class="modal-body">
+                                        <p th:text="#{reconcile.reports.reopenWarning}">
+                                            Reopening restores prior payment/check statuses and retains this report in history.
+                                        </p>
+                                        <label class="form-label" th:for="${'reopenReason-' + reconciliation.id}"
+                                               th:text="#{reconcile.reports.reopenReason}">Reason</label>
+                                        <textarea class="form-control" name="reason"
+                                                  th:id="${'reopenReason-' + reconciliation.id}"
+                                                  maxlength="500" required rows="3"></textarea>
+                                    </div>
+                                    <div class="modal-footer">
+                                        <button type="button" class="btn-portal btn-icon-action btn-icon-edit"
+                                                data-bs-dismiss="modal" th:title="#{btn.cancel}"
+                                                th:attr="aria-label=#{btn.cancel}">
+                                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                                        </button>
+                                        <button type="submit"
+                                                class="btn-portal btn-icon-action btn-icon-edit"
+                                                th:title="#{reconcile.reports.confirmReopen}"
+                                                th:attr="aria-label=#{reconcile.reports.confirmReopen}">
+                                            <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
                 </div>
                 <div th:if="${#lists.isEmpty(sessions)}" class="empty-state"
                      th:text="#{reconcile.reports.empty}">
@@ -75,10 +140,20 @@
 </div>
 <script th:src="@{/js/table-search.js}" defer></script>
 <script>
-    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
-        if (window.bootstrap && window.bootstrap.Tooltip) {
-            new window.bootstrap.Tooltip(element);
-        }
+    document.addEventListener('DOMContentLoaded', function () {
+        document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+            if (window.bootstrap && window.bootstrap.Tooltip) {
+                new window.bootstrap.Tooltip(element);
+            }
+        });
+        document.querySelectorAll('[data-reopen-modal-target]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                const modal = document.querySelector(button.dataset.reopenModalTarget);
+                if (window.bootstrap && window.bootstrap.Modal && modal) {
+                    window.bootstrap.Modal.getOrCreateInstance(modal).show();
+                }
+            });
+        });
     });
 </script>
 </body>

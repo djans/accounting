@@ -85,7 +85,7 @@ public class DatabaseMigrationService {
             throw new MigrationException("database.engineMigration.error.source");
         }
         String safeUrl = url.replaceAll("(?i)([?&](?:user|password|passwd)=)[^&]*", "$1****");
-        return new MysqlConnectionDetails(safeUrl, username, dataSourceProperties.getPassword());
+        return new MysqlConnectionDetails(safeUrl, username);
     }
 
     public synchronized MigrationResult migrateToMysql(
@@ -355,7 +355,7 @@ public class DatabaseMigrationService {
         }
     }
 
-    public record MysqlConnectionDetails(String jdbcUrl, String username, String password) {
+    public record MysqlConnectionDetails(String jdbcUrl, String username) {
     }
 
     public static final class MigrationException extends RuntimeException {

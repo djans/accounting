@@ -8,6 +8,8 @@ import com.cogitosum.repository.BankCategorizationRuleRepository;
 import com.cogitosum.repository.ChartOfAccountRepository;
 import com.cogitosum.repository.GeneralLedgerRepository;
 import com.cogitosum.repository.JournalEntryRepository;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +45,8 @@ public class BankReconciliationService {
     private final GeneralLedgerRepository ledgerRepository;
     private final JournalEntryRepository journalEntryRepository;
     private final ChequeService chequeService;
+    private final PaymentService paymentService;
+    private final BillPaymentService billPaymentService;
     private final CurrentCompanyContext companyContext;
 
     public BankReconciliationService(BankTransactionRepository bankTransactionRepository,
@@ -53,6 +57,8 @@ public class BankReconciliationService {
                                      GeneralLedgerRepository ledgerRepository,
                                      JournalEntryRepository journalEntryRepository,
                                      ChequeService chequeService,
+                                     PaymentService paymentService,
+                                     BillPaymentService billPaymentService,
                                      CurrentCompanyContext companyContext) {
         this.bankTransactionRepository = bankTransactionRepository;
         this.categorizationRuleRepository = categorizationRuleRepository;
@@ -62,6 +68,8 @@ public class BankReconciliationService {
         this.ledgerRepository = ledgerRepository;
         this.journalEntryRepository = journalEntryRepository;
         this.chequeService = chequeService;
+        this.paymentService = paymentService;
+        this.billPaymentService = billPaymentService;
         this.companyContext = companyContext;
     }
 
@@ -69,7 +77,7 @@ public class BankReconciliationService {
     public List<BankAccountSummary> getBankAccounts() {
         Long companyId = companyContext.requireCompanyId();
         return accountRepository.findByCompanyIdAndCategory(companyId, AccountCategory.BANK).stream()
-                .filter(account -> Boolean.TRUE.equals(account.getActive()))
+                .filter(this::isBankAccount)
                 .map(account -> new BankAccountSummary(account,
                         ledgerRepository.findByCompanyIdAndAccountId(companyId, account.getId())
                                 .map(GeneralLedger::getBalance)
@@ -131,8 +139,10 @@ public class BankReconciliationService {
         String cleanName = requiredRuleText(name, "Rule name", 120);
         String cleanMatch = requiredRuleText(matchText, "Match text", 255);
         ChartOfAccount target = accountRepository.findByIdAndCompanyId(targetAccountId, companyId)
+                .filter(account -> Boolean.TRUE.equals(account.getActive()))
                 .filter(account -> account.getCategory() != AccountCategory.BANK)
-                .orElseThrow(() -> new IllegalArgumentException("Choose a non-bank account in your company"));
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Choose an active, non-bank account in your company"));
         BankCategorizationRule rule = new BankCategorizationRule();
         rule.setCompany(companyContext.requireCompany());
         rule.setName(cleanName);
@@ -178,6 +188,7 @@ public class BankReconciliationService {
         LocalDate previousStatementDate = sessionRepository
                 .findByCompanyIdAndBankAccountIdOrderByStatementDateDescIdDesc(companyId, account.getId())
                 .stream()
+                .filter(previous -> previous.getStatus() == BankReconciliationStatus.COMPLETED)
                 .filter(previous -> isBefore(previous, session))
                 .map(BankReconciliationSession::getStatementDate)
                 .findFirst()
@@ -231,9 +242,49 @@ public class BankReconciliationService {
 
     @Transactional(readOnly = true)
     public BigDecimal getOpeningBalance(Long accountId) {
+        return getOpeningBalance(accountId, LocalDate.now());
+    }
+
+    @Transactional(readOnly = true)
+    public BigDecimal getOpeningBalance(Long accountId, LocalDate statementDate) {
+        if (statementDate == null) {
+            throw new IllegalArgumentException("Statement date is required");
+        }
         Long companyId = companyContext.requireCompanyId();
         ChartOfAccount account = findBankAccount(accountId);
-        return openingBalance(companyId, account);
+        return openingBalance(companyId, account, statementDate);
+    }
+
+    @Transactional
+    public void matchImportedTransaction(Long transactionId, Long journalEntryId) {
+        Long companyId = companyContext.requireCompanyId();
+        BankTransaction transaction = bankTransactionRepository.findLockedByIdAndCompanyId(transactionId, companyId)
+                .orElseThrow(() -> new IllegalArgumentException("Bank transaction not found"));
+        if (transaction.isReconciled()) {
+            throw new IllegalStateException("A reconciled bank transaction cannot be rematched");
+        }
+        if (journalEntryId == null) {
+            throw new IllegalArgumentException("A journal entry is required");
+        }
+        List<JournalEntry> matches = journalEntryRepository.findByIdInAndJournalCompanyId(
+                List.of(journalEntryId), companyId);
+        if (matches.size() != 1) {
+            throw new IllegalArgumentException("Journal entry not found");
+        }
+        if (bankTransactionRepository.existsByMatchedJournalEntryId(journalEntryId)
+                && (transaction.getMatchedJournalEntry() == null
+                || !journalEntryId.equals(transaction.getMatchedJournalEntry().getId()))) {
+            throw new IllegalArgumentException("This journal entry is already matched to another bank transaction");
+        }
+        JournalEntry entry = matches.getFirst();
+        validateBankMatch(transaction, entry);
+        transaction.setMatchedJournalEntry(entry);
+        try {
+            bankTransactionRepository.saveAndFlush(transaction);
+        } catch (DataIntegrityViolationException exception) {
+            throw new IllegalArgumentException(
+                    "This journal entry is already matched to another bank transaction", exception);
+        }
     }
 
     /**
@@ -251,8 +302,18 @@ public class BankReconciliationService {
 
     @Transactional
     public ImportResult importOfx(Long accountId, byte[] sourceBytes) {
-        List<ImportedRow> rows = new OfxStatementParser().parse(sourceBytes);
-        return persistImport(accountId, sourceBytes, rows, "OFX/QFX");
+        OfxStatementParser.ParsedStatement statement = new OfxStatementParser().parseStatement(sourceBytes);
+        ChartOfAccount account = findBankAccount(accountId);
+        if (statement.currency() != null && !"CAD".equalsIgnoreCase(statement.currency())) {
+            throw new IllegalArgumentException("Only CAD OFX/QFX statements can be imported");
+        }
+        String configuredAccountIdHash = account.getBankStatementAccountIdHash();
+        if (configuredAccountIdHash != null
+                && !configuredAccountIdHash.equals(BankStatementAccountIdentity.hash(statement.accountId()))) {
+            throw new IllegalArgumentException(
+                    "The OFX/QFX statement account identifier does not match the selected bank account");
+        }
+        return persistImport(accountId, sourceBytes, statement.rows(), "OFX/QFX");
     }
 
     private ImportResult persistImport(Long accountId, byte[] sourceBytes, List<ImportedRow> rows, String format) {
@@ -311,7 +372,13 @@ public class BankReconciliationService {
                     });
             transactions.add(transaction);
         }
-        bankTransactionRepository.saveAll(transactions);
+        try {
+            bankTransactionRepository.saveAllAndFlush(transactions);
+        } catch (DataIntegrityViolationException exception) {
+            throw new IllegalArgumentException(
+                    "One or more " + format + " transactions were already imported for this bank account",
+                    exception);
+        }
         return new ImportResult(transactions.size(), sourceHash);
     }
 
@@ -325,6 +392,15 @@ public class BankReconciliationService {
                                                 LocalDate statementDate,
                                                 BigDecimal submittedEndingBalance,
                                                 List<Long> selectedEntryIds) {
+        return reconcile(accountId, statementDate, submittedEndingBalance, selectedEntryIds, List.of());
+    }
+
+    @Transactional
+    public BankReconciliationSession reconcile(Long accountId,
+                                                LocalDate statementDate,
+                                                BigDecimal submittedEndingBalance,
+                                                List<Long> selectedEntryIds,
+                                                List<Long> selectedTransactionIds) {
         if (statementDate == null) {
             throw new IllegalArgumentException("Statement date is required");
         }
@@ -334,9 +410,45 @@ public class BankReconciliationService {
         if (uniqueEntryIds.contains(null) || uniqueEntryIds.size() != submittedIds.size()) {
             throw new IllegalArgumentException("Selected journal entries must be unique and valid");
         }
+        List<Long> submittedTransactionIds = selectedTransactionIds == null
+                ? List.of() : selectedTransactionIds;
+        Set<Long> uniqueTransactionIds = new LinkedHashSet<>(submittedTransactionIds);
+        if (uniqueTransactionIds.contains(null) || uniqueTransactionIds.size() != submittedTransactionIds.size()) {
+            throw new IllegalArgumentException("Selected bank transactions must be unique and valid");
+        }
 
         Long companyId = companyContext.requireCompanyId();
         ChartOfAccount account = findLockedBankAccount(accountId, companyId);
+        if (account.getOpeningBalanceDate() != null
+                && account.getOpeningBalanceDate().isAfter(statementDate)) {
+            throw new IllegalArgumentException("The statement date precedes the bank account opening balance");
+        }
+        sessionRepository.findFirstByCompanyIdAndBankAccountIdAndStatusOrderByStatementDateDescIdDesc(
+                        companyId, accountId, BankReconciliationStatus.COMPLETED)
+                .filter(previous -> !previous.getStatementDate().isBefore(statementDate))
+                .ifPresent(previous -> {
+                    throw new IllegalArgumentException("Reconciliation statements must be completed in date order");
+                });
+
+        List<BankTransaction> transactions = uniqueTransactionIds.isEmpty()
+                ? List.of()
+                : bankTransactionRepository.findByIdInAndCompanyIdAndBankAccountId(
+                        new ArrayList<>(uniqueTransactionIds), companyId, accountId);
+        if (transactions.size() != uniqueTransactionIds.size()) {
+            throw new IllegalArgumentException("One or more selected bank transactions do not belong to this account");
+        }
+        for (BankTransaction transaction : transactions) {
+            if (transaction.isReconciled() || transaction.getMatchedJournalEntry() == null) {
+                throw new IllegalArgumentException("Every selected imported transaction must be matched and unreconciled");
+            }
+            if (transaction.getTransactionDate().isAfter(statementDate)) {
+                throw new IllegalArgumentException("A selected bank transaction is dated after the statement");
+            }
+            JournalEntry matchedEntry = transaction.getMatchedJournalEntry();
+            validateBankMatch(transaction, matchedEntry);
+            uniqueEntryIds.add(matchedEntry.getId());
+        }
+
         List<JournalEntry> entries = uniqueEntryIds.isEmpty()
                 ? List.of()
                 : journalEntryRepository.findByIdInAndJournalCompanyId(
@@ -348,7 +460,7 @@ public class BankReconciliationService {
             validateEligibleEntry(accountId, statementDate, entry);
         }
 
-        BigDecimal openingBalance = openingBalance(companyId, account);
+        BigDecimal openingBalance = openingBalance(companyId, account, statementDate);
         BigDecimal transactionTotal = entries.stream()
                 .map(entry -> entry.getDebit().subtract(entry.getCredit()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
@@ -367,24 +479,153 @@ public class BankReconciliationService {
         session.setEndingBalance(endingBalance);
         session.setRegisterBalance(registerBalanceAt(companyId, account, statementDate));
         session.setReportLinesCaptured(true);
+        session.setStatus(BankReconciliationStatus.COMPLETED);
+        session.setReopenStateCaptured(true);
         session.setCompletedAt(LocalDateTime.now());
         BankReconciliationSession savedSession = sessionRepository.save(session);
 
+        Map<Long, BankTransaction> selectedTransactionsByEntryId = transactions.stream()
+                .collect(Collectors.toMap(
+                        transaction -> transaction.getMatchedJournalEntry().getId(),
+                        transaction -> transaction));
         List<BankReconciliationLine> reportLines = entries.stream()
-                .map(entry -> reportLine(savedSession, entry))
+                .map(entry -> reportLine(savedSession, entry,
+                        selectedTransactionsByEntryId.get(entry.getId())))
                 .toList();
         if (!reportLines.isEmpty()) {
             reconciliationLineRepository.saveAll(reportLines);
         }
 
+        Set<String> synchronizedPaymentReferences = new HashSet<>();
         for (JournalEntry entry : entries) {
             entry.setCleared(true);
             chequeService.markClearedByJournal(entry.getJournal());
+            String reference = entry.getJournal().getReference();
+            if (reference == null || synchronizedPaymentReferences.add(reference.toUpperCase(Locale.ROOT))) {
+                synchronizePaymentStatus(entry.getJournal());
+            }
         }
         if (!entries.isEmpty()) {
             journalEntryRepository.saveAll(entries);
         }
+        for (BankTransaction transaction : transactions) {
+            transaction.setReconciled(true);
+            transaction.setReconciliationSession(savedSession);
+        }
+        if (!transactions.isEmpty()) {
+            bankTransactionRepository.saveAll(transactions);
+        }
         return savedSession;
+    }
+
+    @Transactional
+    public BankReconciliationSession reopenReconciliation(Long sessionId, String reason) {
+        String cleanedReason = requiredRuleText(reason, "Reopening reason", 500);
+        UserRole role = companyContext.requireCurrentRole();
+        if (role != UserRole.ADMIN && role != UserRole.ACCOUNTANT) {
+            throw new AccessDeniedException("Only administrators and accountants can reopen reconciliations");
+        }
+
+        Long companyId = companyContext.requireCompanyId();
+        BankReconciliationSession visibleSession = sessionRepository.findByIdAndCompanyId(sessionId, companyId)
+                .orElseThrow(() -> new IllegalArgumentException("Reconciliation session not found"));
+        ChartOfAccount account = findLockedBankAccount(
+                visibleSession.getBankAccount().getId(), companyId);
+        BankReconciliationSession session = sessionRepository.findLockedByIdAndCompanyId(sessionId, companyId)
+                .orElseThrow(() -> new IllegalArgumentException("Reconciliation session not found"));
+        if (session.getStatus() != BankReconciliationStatus.COMPLETED) {
+            throw new IllegalStateException("Only a completed reconciliation can be reopened");
+        }
+        if (!session.isReopenStateCaptured()) {
+            throw new IllegalStateException(
+                    "This legacy reconciliation cannot be reopened because its source statuses were not captured");
+        }
+        BankReconciliationSession latestSession = sessionRepository
+                .findFirstByCompanyIdAndBankAccountIdAndStatusOrderByStatementDateDescIdDesc(
+                        companyId, account.getId(), BankReconciliationStatus.COMPLETED)
+                .orElseThrow(() -> new IllegalStateException("No completed reconciliation is available to reopen"));
+        if (!latestSession.getId().equals(session.getId())) {
+            throw new IllegalStateException("Only the latest completed reconciliation for this account can be reopened");
+        }
+
+        List<BankReconciliationLine> lines =
+                reconciliationLineRepository.findBySessionIdOrderByIdAsc(sessionId);
+        List<Long> entryIds = lines.stream().map(BankReconciliationLine::getJournalEntryId).distinct().toList();
+        List<JournalEntry> entries = entryIds.isEmpty()
+                ? List.of()
+                : journalEntryRepository.findByIdInAndJournalCompanyId(entryIds, companyId);
+        if (entries.size() != entryIds.size()) {
+            throw new IllegalStateException("A reconciliation journal entry is missing");
+        }
+        for (JournalEntry entry : entries) {
+            if (!entry.isCleared() || entry.getJournal() == null
+                    || entry.getJournal().getStatus() != JournalStatus.POSTED
+                    || entry.getAccount() == null
+                    || !account.getId().equals(entry.getAccount().getId())) {
+                throw new IllegalStateException("A reconciled journal entry changed and cannot be safely reopened");
+            }
+        }
+
+        List<Long> transactionIds = lines.stream()
+                .map(BankReconciliationLine::getStatementTransactionId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        List<BankTransaction> transactions = transactionIds.isEmpty()
+                ? List.of()
+                : bankTransactionRepository.findByIdInAndCompanyIdAndBankAccountId(
+                        transactionIds, companyId, account.getId());
+        if (transactions.size() != transactionIds.size()
+                || transactions.stream().anyMatch(transaction -> !transaction.isReconciled()
+                || transaction.getReconciliationSession() == null
+                || !session.getId().equals(transaction.getReconciliationSession().getId()))) {
+            throw new IllegalStateException("An imported transaction changed and cannot be safely reopened");
+        }
+
+        Set<String> restoredDocuments = new HashSet<>();
+        for (BankReconciliationLine line : lines) {
+            if (line.getSourceDocumentType() == null) {
+                continue;
+            }
+            if (line.getSourceDocumentId() == null || line.getSourceStatusBefore() == null) {
+                throw new IllegalStateException("A source document status was not captured for this reconciliation");
+            }
+            String documentKey = line.getSourceDocumentType() + ":" + line.getSourceDocumentId();
+            if (!restoredDocuments.add(documentKey)) {
+                continue;
+            }
+            restoreSourceDocumentStatus(line);
+        }
+
+        entries.forEach(entry -> entry.setCleared(false));
+        if (!entries.isEmpty()) {
+            journalEntryRepository.saveAll(entries);
+        }
+        transactions.forEach(transaction -> {
+            transaction.setReconciled(false);
+            transaction.setReconciliationSession(null);
+        });
+        if (!transactions.isEmpty()) {
+            bankTransactionRepository.saveAll(transactions);
+        }
+
+        session.setStatus(BankReconciliationStatus.REOPENED);
+        session.setReopenedAt(LocalDateTime.now());
+        session.setReopenedBy(companyContext.currentUser().getEmail());
+        session.setReopenReason(cleanedReason);
+        return sessionRepository.save(session);
+    }
+
+    private void restoreSourceDocumentStatus(BankReconciliationLine line) {
+        switch (line.getSourceDocumentType()) {
+            case "PAYMENT" -> paymentService.restoreStatusAfterReconciliationReopen(
+                    line.getSourceDocumentId(), PaymentStatus.valueOf(line.getSourceStatusBefore()));
+            case "BILL_PAYMENT" -> billPaymentService.restoreStatusAfterReconciliationReopen(
+                    line.getSourceDocumentId(), PaymentStatus.valueOf(line.getSourceStatusBefore()));
+            case "CHEQUE" -> chequeService.restoreStatusAfterReconciliationReopen(
+                    line.getSourceDocumentId(), WrittenChequeStatus.valueOf(line.getSourceStatusBefore()));
+            default -> throw new IllegalStateException("Unsupported source document in reconciliation history");
+        }
     }
 
     private BigDecimal registerBalanceAt(Long companyId, ChartOfAccount account, LocalDate statementDate) {
@@ -405,7 +646,8 @@ public class BankReconciliationService {
         return openingBalance.add(activity).setScale(2, RoundingMode.UNNECESSARY);
     }
 
-    private BankReconciliationLine reportLine(BankReconciliationSession session, JournalEntry entry) {
+    private BankReconciliationLine reportLine(
+            BankReconciliationSession session, JournalEntry entry, BankTransaction transaction) {
         GeneralJournal journal = entry.getJournal();
         BankReconciliationLine line = new BankReconciliationLine();
         line.setSession(session);
@@ -420,7 +662,45 @@ public class BankReconciliationService {
                 : entry.getDescription());
         line.setAmount(entry.getDebit().subtract(entry.getCredit())
                 .setScale(2, RoundingMode.UNNECESSARY));
+        if (transaction != null) {
+            line.setStatementTransactionId(transaction.getId());
+            line.setStatementTransactionDate(transaction.getTransactionDate());
+            line.setStatementDescription(transaction.getDescription());
+            line.setStatementReference(transaction.getReference());
+            line.setStatementFitId(transaction.getFitId());
+            line.setStatementSourceHash(transaction.getSourceHash());
+            line.setStatementAmount(transaction.getAmount().setScale(2, RoundingMode.UNNECESSARY));
+        }
+        captureSourceStatus(line, journal);
         return line;
+    }
+
+    private BankReconciliationLine reportLine(BankReconciliationSession session, JournalEntry entry) {
+        return reportLine(session, entry, null);
+    }
+
+    private void captureSourceStatus(BankReconciliationLine line, GeneralJournal journal) {
+        String reference = journal.getReference();
+        if (reference == null) {
+            return;
+        }
+        String normalized = reference.toUpperCase(Locale.ROOT);
+        if (normalized.startsWith("PAYMENT-")) {
+            Long id = parseSourcePaymentId(reference, "PAYMENT-");
+            line.setSourceDocumentType("PAYMENT");
+            line.setSourceDocumentId(id);
+            line.setSourceStatusBefore(paymentService.getStatusForReconciliation(id).name());
+        } else if (normalized.startsWith("BILLPAYMENT-")) {
+            Long id = parseSourcePaymentId(reference, "BILLPAYMENT-");
+            line.setSourceDocumentType("BILL_PAYMENT");
+            line.setSourceDocumentId(id);
+            line.setSourceStatusBefore(billPaymentService.getStatusForReconciliation(id).name());
+        } else if (normalized.startsWith("CHEQUE-")) {
+            Long id = parseSourcePaymentId(reference, "CHEQUE-");
+            line.setSourceDocumentType("CHEQUE");
+            line.setSourceDocumentId(id);
+            line.setSourceStatusBefore(chequeService.getStatusForReconciliation(id).name());
+        }
     }
 
     private BankReconciliationLineType transactionType(String reference) {
@@ -510,16 +790,57 @@ public class BankReconciliationService {
     }
 
     private boolean isBankAccount(ChartOfAccount account) {
-        return account.getCategory() == AccountCategory.BANK;
+        return Boolean.TRUE.equals(account.getActive())
+                && account.getAccountType() == AccountType.ASSET
+                && account.getCategory() == AccountCategory.BANK
+                && (account.getCurrency() == null || "CAD".equalsIgnoreCase(account.getCurrency()));
     }
 
-    private BigDecimal openingBalance(Long companyId, ChartOfAccount account) {
-        return sessionRepository.findFirstByCompanyIdAndBankAccountIdOrderByStatementDateDescIdDesc(companyId, account.getId())
+    private BigDecimal openingBalance(Long companyId, ChartOfAccount account, LocalDate statementDate) {
+        return sessionRepository
+                .findFirstByCompanyIdAndBankAccountIdAndStatementDateLessThanEqualAndStatusOrderByStatementDateDescIdDesc(
+                        companyId, account.getId(), statementDate, BankReconciliationStatus.COMPLETED)
                 .map(BankReconciliationSession::getEndingBalance)
                 .orElseGet(() -> account.getOpeningBalance() == null
                         ? BigDecimal.ZERO
                         : account.getOpeningBalance())
                 .setScale(2, RoundingMode.UNNECESSARY);
+    }
+
+    private void validateBankMatch(BankTransaction transaction, JournalEntry entry) {
+        if (entry.getJournal() == null || entry.getJournal().getStatus() != JournalStatus.POSTED
+                || entry.isCleared()
+                || entry.getAccount() == null
+                || !transaction.getBankAccount().getId().equals(entry.getAccount().getId())) {
+            throw new IllegalArgumentException("The journal entry is not eligible for this bank transaction");
+        }
+        BigDecimal ledgerAmount = entry.getDebit().subtract(entry.getCredit())
+                .setScale(2, RoundingMode.UNNECESSARY);
+        BigDecimal statementAmount = transaction.getAmount().setScale(2, RoundingMode.UNNECESSARY);
+        if (ledgerAmount.compareTo(statementAmount) != 0) {
+            throw new IllegalArgumentException("The bank transaction and journal entry amounts do not match");
+        }
+    }
+
+    private void synchronizePaymentStatus(GeneralJournal journal) {
+        String reference = journal.getReference();
+        if (reference == null) {
+            return;
+        }
+        String normalized = reference.toUpperCase(Locale.ROOT);
+        if (normalized.startsWith("PAYMENT-")) {
+            paymentService.markPaymentAsCompleted(parseSourcePaymentId(reference, "PAYMENT-"));
+        } else if (normalized.startsWith("BILLPAYMENT-")) {
+            billPaymentService.markPaymentAsCompleted(parseSourcePaymentId(reference, "BILLPAYMENT-"));
+        }
+    }
+
+    private Long parseSourcePaymentId(String reference, String prefix) {
+        try {
+            return Long.parseLong(reference.substring(prefix.length()));
+        } catch (NumberFormatException exception) {
+            throw new IllegalStateException("A payment journal has an invalid source reference", exception);
+        }
     }
 
     private void validateEligibleEntry(Long accountId, LocalDate statementDate, JournalEntry entry) {

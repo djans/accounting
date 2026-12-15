@@ -10,7 +10,8 @@
             <div th:replace="~{fragments/layout :: flash}"></div>
 
             <div class="portal-card">
-                <form th:action="${isEdit} ? @{/invoices/{id}(id=${invoice.id})} : @{/invoices}" method="post" id="invoiceForm">
+                <form th:action="${isEdit} ? @{/invoices/{id}(id=${invoice.id})} : @{/invoices}" method="post" id="invoiceForm"
+                      th:attr="data-remove-line-label=#{btn.removeLine}">
                     <div class="form-grid">
                         <div class="form-field">
                             <label th:text="#{form.invoiceNumber}">Invoice number</label>
@@ -44,7 +45,7 @@
                                 <option value="" th:text="#{select.chooseTaxRegime}">Choisir un régime…</option>
                                 <option th:each="r : ${regimes}"
                                         th:value="${r.code}"
-                                        th:attr="data-gst=${r.gstRate},data-hst=${r.hstRate},data-qst=${r.qstRate}"
+                                        th:attr="data-gst=${r.gstRate},data-hst=${r.hstRate},data-qst=${r.qstRate},data-other=${r.otherRate}"
                                         th:selected="${isEdit and r.code == selectedTaxRegime}"
                                         th:text="${r.label}">QC</option>
                             </select>
@@ -82,8 +83,9 @@
                     <h4 style="margin:1.5rem 0 .5rem;font-size:.95rem;" th:text="#{form.invoiceLines}">Line Items</h4>
                     <div class="entries-toolbar">
                         <small class="text-muted" th:text="#{form.invoiceLineHelp}">Add one row per billable item. Les taxes sont calculées selon le régime fiscal choisi.</small>
-                        <button type="button" class="btn-portal btn-ghost btn-sm" onclick="addLine()">
-                            <i class="bi bi-plus-lg"></i> <span th:text="#{btn.addLine}">Add line</span>
+                        <button type="button" class="btn-portal btn-icon-action btn-icon-edit btn-sm"
+                                onclick="addLine()" th:title="#{btn.addLine}" th:attr="aria-label=#{btn.addLine}">
+                            <i class="bi bi-plus-lg" aria-hidden="true"></i>
                         </button>
                     </div>
                     <table class="table-portal entries-table">
@@ -103,8 +105,10 @@
                             <td><input type="number" class="price" name="unitPrices" step="0.01" value="0" required/></td>
                             <td class="num line-total">$0.00</td>
                             <td>
-                                <button type="button" class="btn-portal btn-danger btn-sm" onclick="removeLine(this)">
-                                    <i class="bi bi-x"></i>
+                                <button type="button" class="btn-portal btn-icon-action btn-icon-delete btn-sm"
+                                        onclick="removeLine(this)" th:title="#{btn.removeLine}"
+                                        th:attr="aria-label=#{btn.removeLine}">
+                                    <i class="bi bi-x" aria-hidden="true"></i>
                                 </button>
                             </td>
                         </tr>
@@ -113,7 +117,11 @@
                             <td><input type="number" class="qty" name="quantities" step="0.01" th:value="${line.quantity}" required/></td>
                             <td><input type="number" class="price" name="unitPrices" step="0.01" th:value="${line.unitPrice}" required/></td>
                             <td class="num line-total" th:text="${line.total}">$0.00</td>
-                            <td><button type="button" class="btn-portal btn-danger btn-sm" onclick="removeLine(this)"><i class="bi bi-x"></i></button></td>
+                            <td><button type="button" class="btn-portal btn-icon-action btn-icon-delete btn-sm"
+                                        onclick="removeLine(this)" th:title="#{btn.removeLine}"
+                                        th:attr="aria-label=#{btn.removeLine}">
+                                <i class="bi bi-x" aria-hidden="true"></i>
+                            </button></td>
                         </tr>
                         </tbody>
                     </table>
@@ -141,6 +149,10 @@
                                     <div class="stat-label"><span th:text="#{invoice.tax.hst}">HST</span> <span id="rateHst" class="text-muted"></span></div>
                                     <div class="stat-value" id="previewHst">$0.00</div>
                                 </div>
+                                <div class="stat-card" id="cardOther" style="display:none">
+                                    <div class="stat-label" th:text="#{tax.other}">Other taxes</div>
+                                    <div class="stat-value" id="previewOther">$0.00</div>
+                                </div>
                                 <div class="stat-card is-success">
                                     <div class="stat-label" th:text="#{table.total}">Total</div>
                                     <div class="stat-value" id="previewTotal">$0.00</div>
@@ -150,7 +162,10 @@
                     </div>
 
                     <div class="form-actions">
-                        <a th:href="@{/invoices}" class="btn-portal btn-ghost" th:text="#{btn.cancel}">Cancel</a>
+                        <a th:href="@{/invoices}" class="btn-portal btn-icon-action btn-icon-delete"
+                           th:title="#{btn.cancel}" th:attr="aria-label=#{btn.cancel}">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </a>
                         <button id="invoiceSubmitButton" type="submit"
                                 class="btn-portal btn-icon-action btn-icon-save invoice-submit-button"
                                 th:title="#{btn.save}"
@@ -158,7 +173,7 @@
                             <i id="invoiceSubmitIcon" class="bi bi-check-lg" aria-hidden="true"></i>
                             <span id="invoiceSubmitSpinner" class="invoice-submit-spinner"
                                   aria-hidden="true" hidden></span>
-                            <span id="invoiceSubmitSavingLabel" class="invoice-submit-saving-label"
+                            <span id="invoiceSubmitSavingLabel" class="visually-hidden"
                                   th:text="#{invoice.form.saving}" hidden>Creating invoice...</span>
                         </button>
                     </div>
@@ -201,6 +216,7 @@ function recalculate() {
     const gst = parseFloat(opt.dataset.gst) || 0;
     const hst = parseFloat(opt.dataset.hst) || 0;
     const qst = parseFloat(opt.dataset.qst) || 0;
+    const other = parseFloat(opt.dataset.other) || 0;
 
     let subtotal = 0;
     document.querySelectorAll('#lineItemsBody tr').forEach(tr => {
@@ -214,12 +230,14 @@ function recalculate() {
     const tps = subtotal * gst;
     const tvq = subtotal * qst;
     const hstAmt = subtotal * hst;
-    const total = subtotal + tps + tvq + hstAmt;
+    const otherAmt = subtotal * other;
+    const total = subtotal + tps + tvq + hstAmt + otherAmt;
 
     document.getElementById('previewSubtotal').textContent = fmt(subtotal);
     document.getElementById('previewTps').textContent = fmt(tps);
     document.getElementById('previewTvq').textContent = fmt(tvq);
     document.getElementById('previewHst').textContent = fmt(hstAmt);
+    document.getElementById('previewOther').textContent = fmt(otherAmt);
     document.getElementById('previewTotal').textContent = fmt(total);
 
     document.getElementById('rateTps').textContent = pct(gst);
@@ -229,6 +247,7 @@ function recalculate() {
     document.getElementById('cardTps').style.display = gst > 0 ? '' : 'none';
     document.getElementById('cardTvq').style.display = qst > 0 ? '' : 'none';
     document.getElementById('cardHst').style.display = hst > 0 ? '' : 'none';
+    document.getElementById('cardOther').style.display = other > 0 ? '' : 'none';
 
     empty.style.display = 'none';
     preview.style.display = 'block';
@@ -237,13 +256,23 @@ function recalculate() {
 function addLine() {
     const tbody = document.getElementById('lineItemsBody');
     const tr = document.createElement('tr');
+    const removeLabel = document.getElementById('invoiceForm').dataset.removeLineLabel;
     tr.innerHTML = `
         <td><input type="text" name="descriptions" required/></td>
         <td><input type="number" class="qty" name="quantities" step="0.01" value="1" required/></td>
         <td><input type="number" class="price" name="unitPrices" step="0.01" value="0" required/></td>
         <td class="num line-total">$0.00</td>
-        <td><button type="button" class="btn-portal btn-danger btn-sm" onclick="removeLine(this)"><i class="bi bi-x"></i></button></td>
+        <td></td>
     `;
+    const actionCell = tr.lastElementChild;
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.className = 'btn-portal btn-icon-action btn-icon-delete btn-sm';
+    removeButton.title = removeLabel;
+    removeButton.setAttribute('aria-label', removeLabel);
+    removeButton.addEventListener('click', () => removeLine(removeButton));
+    removeButton.innerHTML = '<i class="bi bi-x" aria-hidden="true"></i>';
+    actionCell.appendChild(removeButton);
     tbody.appendChild(tr);
     wireLineInputs(tr);
     recalculate();

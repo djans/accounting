@@ -12,12 +12,18 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 public class DatabaseSchemaVersionService {
@@ -40,16 +46,22 @@ public class DatabaseSchemaVersionService {
             new SqliteDateColumn("fiscal_years", "start_date"),
             new SqliteDateColumn("fiscal_years", "end_date"),
             new SqliteDateColumn("fiscal_years", "closed_date"),
+            new SqliteDateColumn("fiscal_year_audit_events", "event_date"),
+            new SqliteDateColumn("fiscal_year_audit_events", "fiscal_year_start_date"),
+            new SqliteDateColumn("fiscal_year_audit_events", "fiscal_year_end_date"),
             new SqliteDateColumn("general_journals", "journal_date"),
             new SqliteDateColumn("invoices", "invoice_date"),
             new SqliteDateColumn("invoices", "due_date"),
             new SqliteDateColumn("investment_snapshots", "snapshot_date"),
             new SqliteDateColumn("investment_transfers", "transfer_date"),
             new SqliteDateColumn("payments", "payment_date"),
+            new SqliteDateColumn("sales_quotes", "quote_date"),
+            new SqliteDateColumn("sales_quotes", "valid_until"),
             new SqliteDateColumn("tax_filing_periods", "period_start"),
             new SqliteDateColumn("tax_filing_periods", "period_end"),
             new SqliteDateColumn("tax_filing_periods", "filed_date"),
             new SqliteDateColumn("tax_filing_periods", "paid_date"),
+            new SqliteDateColumn("tax_filing_settlements", "settlement_date"),
             new SqliteDateColumn("transfers", "transfer_date"),
             new SqliteDateColumn("written_cheques", "cheque_date"));
 
@@ -147,6 +159,84 @@ public class DatabaseSchemaVersionService {
                     "database.schema.version.1.15.0.title",
                     "database.schema.version.1.15.0.description",
                     "db/migration/V1_15_0__investment_module.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 16, 0),
+                    "database.schema.version.1.16.0.title",
+                    "database.schema.version.1.16.0.description",
+                    "db/migration/V1_16_0__quebec_tax_default.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 17, 0),
+                    "database.schema.version.1.17.0.title",
+                    "database.schema.version.1.17.0.description",
+                    "db/migration/V1_17_0__configurable_tax_document_lines.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 18, 0),
+                    "database.schema.version.1.18.0.title",
+                    "database.schema.version.1.18.0.description",
+                    "db/migration/V1_18_0__sales_quotes.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 19, 0),
+                    "database.schema.version.1.19.0.title",
+                    "database.schema.version.1.19.0.description",
+                    "db/migration/V1_19_0__supplier_credits.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 20, 0),
+                    "database.schema.version.1.20.0.title",
+                    "database.schema.version.1.20.0.description",
+                    "db/migration/V1_20_0__purchase_controls.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 21, 0),
+                    "database.schema.version.1.21.0.title",
+                    "database.schema.version.1.21.0.description",
+                    "db/migration/V1_21_0__purchase_orders.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 22, 0),
+                    "database.schema.version.1.22.0.title",
+                    "database.schema.version.1.22.0.description",
+                    "db/migration/V1_22_0__bank_transaction_matching.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 23, 0),
+                    "database.schema.version.1.23.0.title",
+                    "database.schema.version.1.23.0.description",
+                    "db/migration/V1_23_0__journal_tax_configuration_snapshots.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 24, 0),
+                    "database.schema.version.1.24.0.title",
+                    "database.schema.version.1.24.0.description",
+                    "db/migration/V1_24_0__tax_filing_settlements.sql",
+                    true),
+            new SchemaMigration(
+                    new SchemaVersion(1, 25, 0),
+                    "database.schema.version.1.25.0.title",
+                    "database.schema.version.1.25.0.description",
+                    "db/migration/V1_25_0__bank_reconciliation_reopening.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 26, 0),
+                    "database.schema.version.1.26.0.title",
+                    "database.schema.version.1.26.0.description",
+                    "db/migration/V1_26_0__fiscal_year_audit_history.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 27, 0),
+                    "database.schema.version.1.27.0.title",
+                    "database.schema.version.1.27.0.description",
+                    "db/migration/V1_27_0__document_evidence_audit.sql",
+                    false),
+            new SchemaMigration(
+                    new SchemaVersion(1, 28, 0),
+                    "database.schema.version.1.28.0.title",
+                    "database.schema.version.1.28.0.description",
+                    "db/migration/V1_28_0__encrypted_migration_previews.sql",
                     false));
 
     private final DataSource dataSource;
@@ -210,6 +300,32 @@ public class DatabaseSchemaVersionService {
                         convertLegacySqliteDateStorage(connection);
                     } else if (migration.version().equals(new SchemaVersion(1, 15, 0))) {
                         applyInvestmentSchema(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 16, 0))) {
+                        applyQuebecTaxProvinceDefault(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 17, 0))) {
+                        applyConfigurableTaxDocumentLines(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 18, 0))) {
+                        applySalesQuotes(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 19, 0))) {
+                        applySupplierCredits(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 20, 0))) {
+                        applyPurchaseControls(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 21, 0))) {
+                        applyPurchaseOrders(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 22, 0))) {
+                        applyBankTransactionMatching(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 23, 0))) {
+                        applyJournalTaxConfigurationSnapshots(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 24, 0))) {
+                        applyTaxFilingSettlements(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 25, 0))) {
+                        applyBankReconciliationReopening(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 26, 0))) {
+                        applyFiscalYearAuditHistory(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 27, 0))) {
+                        applyDocumentEvidence(connection);
+                    } else if (migration.version().equals(new SchemaVersion(1, 28, 0))) {
+                        applyEncryptedMigrationPreviews(connection);
                     } else if (!migration.columnAlreadyExists() || !columnExists(
                             connection, migration.idempotencyTable(), migration.idempotencyColumn())) {
                         ClassPathResource script = new ClassPathResource(migration.resource());
@@ -459,6 +575,732 @@ public class DatabaseSchemaVersionService {
                 "investment_positions", "snapshot_id");
         createIndexIfMissing(connection, "idx_investment_transfers_company_date",
                 "investment_transfers", "company_id, transfer_date");
+    }
+
+    private void applyQuebecTaxProvinceDefault(Connection connection) throws SQLException {
+        // The QC default applies to new companies only. Existing province values are explicit
+        // accounting configuration and must not be rewritten during an upgrade.
+    }
+
+    private void applyConfigurableTaxDocumentLines(Connection connection) throws SQLException {
+        addColumnIfMissing(connection, "invoices", "other_tax_amount",
+                "DECIMAL(19,2) NOT NULL DEFAULT 0");
+        addColumnIfMissing(connection, "bills", "other_tax_amount",
+                "DECIMAL(19,2) NOT NULL DEFAULT 0");
+        addColumnIfMissing(connection, "credit_notes", "other_tax_amount",
+                "DECIMAL(19,2) NOT NULL DEFAULT 0");
+
+        boolean sqlite = isSqlite(connection);
+        String identity = sqlite ? "id INTEGER PRIMARY KEY AUTOINCREMENT"
+                : "id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY";
+        execute(connection, "CREATE TABLE IF NOT EXISTS tax_document_lines ("
+                + identity + ", company_id BIGINT NOT NULL, invoice_id BIGINT NULL, bill_id BIGINT NULL, "
+                + "credit_note_id BIGINT NULL, credit_card_charge_id BIGINT NULL, cheque_expense_id BIGINT NULL, "
+                + "tax_item_id BIGINT NULL, "
+                + "tax_item_code VARCHAR(40) NOT NULL, tax_item_name VARCHAR(255) NOT NULL, "
+                + "tax_rate DECIMAL(7,5) NOT NULL, agency_code VARCHAR(40) NOT NULL, "
+                + "agency_name VARCHAR(255) NOT NULL, payable_account_number VARCHAR(40) NULL, "
+                + "itc_account_number VARCHAR(40) NULL, sales_return_line VARCHAR(20) NULL, "
+                + "purchase_return_line VARCHAR(20) NULL, sales_tax BOOLEAN NOT NULL, "
+                + "taxable_base DECIMAL(19,2) NOT NULL, tax_amount DECIMAL(19,2) NOT NULL, "
+                + "CONSTRAINT uk_tax_document_invoice_item UNIQUE (invoice_id, tax_item_code), "
+                + "CONSTRAINT uk_tax_document_bill_item UNIQUE (bill_id, tax_item_code), "
+                + "CONSTRAINT uk_tax_document_credit_note_item UNIQUE (credit_note_id, tax_item_code), "
+                + "CONSTRAINT uk_tax_document_card_charge_item UNIQUE (credit_card_charge_id, tax_item_code), "
+                + "CONSTRAINT uk_tax_document_cheque_expense_item UNIQUE (cheque_expense_id, tax_item_code), "
+                + "CONSTRAINT fk_tax_document_lines_company FOREIGN KEY (company_id) "
+                + "REFERENCES companies (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_tax_document_lines_invoice FOREIGN KEY (invoice_id) "
+                + "REFERENCES invoices (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_tax_document_lines_bill FOREIGN KEY (bill_id) "
+                + "REFERENCES bills (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_tax_document_lines_credit_note FOREIGN KEY (credit_note_id) "
+                + "REFERENCES credit_notes (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_tax_document_lines_card_charge FOREIGN KEY (credit_card_charge_id) "
+                + "REFERENCES credit_card_charges (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_tax_document_lines_cheque_expense FOREIGN KEY (cheque_expense_id) "
+                + "REFERENCES cheque_expenses (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_tax_document_lines_tax_item FOREIGN KEY (tax_item_id) "
+                + "REFERENCES tax_items (id))");
+        createIndexIfMissing(connection, "idx_tax_document_lines_company_agency",
+                "tax_document_lines", "company_id, agency_code");
+    }
+
+    private void applySalesQuotes(Connection connection) throws SQLException {
+        boolean sqlite = isSqlite(connection);
+        String identity = sqlite ? "INTEGER PRIMARY KEY AUTOINCREMENT"
+                : "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY";
+        String dateType = sqlite ? "DATE" : "DATE";
+        String dateTimeType = sqlite ? "DATETIME" : "DATETIME(6)";
+        execute(connection, "CREATE TABLE IF NOT EXISTS sales_quotes ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, customer_id BIGINT NOT NULL, "
+                + "quote_number VARCHAR(80) NOT NULL, quote_date " + dateType + " NOT NULL, "
+                + "valid_until " + dateType + " NOT NULL, payment_terms_days INTEGER NOT NULL DEFAULT 30, "
+                + "status VARCHAR(20) NOT NULL, tax_regime VARCHAR(30) NULL, "
+                + "subtotal DECIMAL(19,2) NOT NULL DEFAULT 0, gst_amount DECIMAL(19,2) NOT NULL DEFAULT 0, "
+                + "hst_amount DECIMAL(19,2) NOT NULL DEFAULT 0, qst_amount DECIMAL(19,2) NOT NULL DEFAULT 0, "
+                + "other_tax_amount DECIMAL(19,2) NOT NULL DEFAULT 0, total_amount DECIMAL(19,2) NOT NULL DEFAULT 0, "
+                + "notes VARCHAR(1000) NULL, converted_invoice_id BIGINT NULL, "
+                + "created_at " + dateTimeType + " NOT NULL, updated_at " + dateTimeType + " NOT NULL, "
+                + "CONSTRAINT uk_sales_quotes_company_number UNIQUE (company_id, quote_number), "
+                + "CONSTRAINT uk_sales_quotes_converted_invoice UNIQUE (converted_invoice_id), "
+                + "CONSTRAINT fk_sales_quotes_company FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "CONSTRAINT fk_sales_quotes_customer FOREIGN KEY (customer_id) REFERENCES customers (id), "
+                + "CONSTRAINT fk_sales_quotes_invoice FOREIGN KEY (converted_invoice_id) REFERENCES invoices (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS sales_quote_lines ("
+                + "id " + identity + ", quote_id BIGINT NOT NULL, line_number INTEGER NOT NULL, "
+                + "description VARCHAR(1000) NOT NULL, quantity DECIMAL(19,2) NOT NULL, "
+                + "unit_price DECIMAL(19,2) NOT NULL, "
+                + "CONSTRAINT fk_sales_quote_lines_quote FOREIGN KEY (quote_id) REFERENCES sales_quotes (id) ON DELETE CASCADE)");
+        execute(connection, "CREATE TABLE IF NOT EXISTS sales_quote_tax_lines ("
+                + "id " + identity + ", quote_id BIGINT NOT NULL, tax_item_id BIGINT NULL, "
+                + "tax_item_code VARCHAR(40) NOT NULL, tax_item_name VARCHAR(255) NOT NULL, "
+                + "tax_rate DECIMAL(7,5) NOT NULL, agency_code VARCHAR(40) NOT NULL, agency_name VARCHAR(255) NOT NULL, "
+                + "payable_account_number VARCHAR(40) NULL, itc_account_number VARCHAR(40) NULL, "
+                + "sales_return_line VARCHAR(20) NULL, purchase_return_line VARCHAR(20) NULL, "
+                + "taxable_base DECIMAL(19,2) NOT NULL, tax_amount DECIMAL(19,2) NOT NULL, "
+                + "CONSTRAINT uk_sales_quote_tax_item UNIQUE (quote_id, tax_item_code), "
+                + "CONSTRAINT fk_sales_quote_tax_lines_quote FOREIGN KEY (quote_id) REFERENCES sales_quotes (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_sales_quote_tax_lines_item FOREIGN KEY (tax_item_id) REFERENCES tax_items (id))");
+        createIndexIfMissing(connection, "idx_sales_quotes_company_date", "sales_quotes",
+                "company_id, quote_date");
+        createIndexIfMissing(connection, "idx_sales_quote_lines_quote", "sales_quote_lines", "quote_id");
+        createIndexIfMissing(connection, "idx_sales_quote_tax_lines_quote", "sales_quote_tax_lines", "quote_id");
+    }
+
+    private void applySupplierCredits(Connection connection) throws SQLException {
+        boolean sqlite = isSqlite(connection);
+        String identity = sqlite ? "INTEGER PRIMARY KEY AUTOINCREMENT"
+                : "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY";
+        String dateType = "DATE";
+        String dateTimeType = sqlite ? "DATETIME" : "DATETIME(6)";
+        addColumnIfMissing(connection, "bills", "credited_amount", "DECIMAL(19,2) NOT NULL DEFAULT 0");
+        execute(connection, "CREATE TABLE IF NOT EXISTS supplier_credit_notes ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, source_bill_id BIGINT NOT NULL, "
+                + "credit_number VARCHAR(100) NOT NULL, credit_date " + dateType + " NOT NULL, "
+                + "reason VARCHAR(1000) NOT NULL, status VARCHAR(16) NOT NULL, "
+                + "subtotal DECIMAL(19,2) NOT NULL, total_tax DECIMAL(19,2) NOT NULL, "
+                + "total_amount DECIMAL(19,2) NOT NULL, issued_at " + dateTimeType + " NULL, "
+                + "journal_id BIGINT NULL, created_at " + dateTimeType + " NOT NULL, "
+                + "CONSTRAINT uk_supplier_credit_company_number UNIQUE (company_id, credit_number), "
+                + "CONSTRAINT fk_supplier_credit_company FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "CONSTRAINT fk_supplier_credit_source_bill FOREIGN KEY (source_bill_id) REFERENCES bills (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS supplier_credit_lines ("
+                + "id " + identity + ", credit_note_id BIGINT NOT NULL, source_bill_line_id BIGINT NOT NULL, "
+                + "line_number INTEGER NOT NULL, description VARCHAR(500) NOT NULL, net_amount DECIMAL(19,2) NOT NULL, "
+                + "CONSTRAINT fk_supplier_credit_lines_note FOREIGN KEY (credit_note_id) "
+                + "REFERENCES supplier_credit_notes (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_supplier_credit_lines_source FOREIGN KEY (source_bill_line_id) "
+                + "REFERENCES bill_line_items (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS supplier_credit_tax_lines ("
+                + "id " + identity + ", credit_note_id BIGINT NOT NULL, tax_item_id BIGINT NULL, "
+                + "tax_item_code VARCHAR(40) NOT NULL, tax_item_name VARCHAR(255) NOT NULL, "
+                + "tax_rate DECIMAL(7,5) NOT NULL, agency_code VARCHAR(40) NOT NULL, "
+                + "agency_name VARCHAR(255) NOT NULL, payable_account_number VARCHAR(40) NULL, "
+                + "itc_account_number VARCHAR(40) NULL, "
+                + "purchase_return_line VARCHAR(20) NULL, taxable_base DECIMAL(19,2) NOT NULL, "
+                + "tax_amount DECIMAL(19,2) NOT NULL, "
+                + "CONSTRAINT uk_supplier_credit_tax_code UNIQUE (credit_note_id, tax_item_code), "
+                + "CONSTRAINT fk_supplier_credit_tax_note FOREIGN KEY (credit_note_id) "
+                + "REFERENCES supplier_credit_notes (id) ON DELETE CASCADE, "
+                + "CONSTRAINT fk_supplier_credit_tax_item FOREIGN KEY (tax_item_id) REFERENCES tax_items (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS supplier_credit_allocations ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, credit_note_id BIGINT NOT NULL, "
+                + "target_bill_id BIGINT NOT NULL, amount DECIMAL(19,2) NOT NULL, "
+                + "allocation_date " + dateType + " NOT NULL, created_at " + dateTimeType + " NOT NULL, "
+                + "CONSTRAINT fk_supplier_credit_alloc_company FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "CONSTRAINT fk_supplier_credit_alloc_note FOREIGN KEY (credit_note_id) "
+                + "REFERENCES supplier_credit_notes (id), "
+                + "CONSTRAINT fk_supplier_credit_alloc_bill FOREIGN KEY (target_bill_id) REFERENCES bills (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS supplier_credit_refunds ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, credit_note_id BIGINT NOT NULL, "
+                + "bank_account_id BIGINT NOT NULL, amount DECIMAL(19,2) NOT NULL, refund_date "
+                + dateType + " NOT NULL, reference VARCHAR(255) NULL, reason VARCHAR(1000) NOT NULL, "
+                + "journal_id BIGINT NULL, created_at " + dateTimeType + " NOT NULL, "
+                + "CONSTRAINT uk_supplier_credit_refund_reference UNIQUE (company_id, reference), "
+                + "CONSTRAINT fk_supplier_credit_refund_company FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "CONSTRAINT fk_supplier_credit_refund_note FOREIGN KEY (credit_note_id) "
+                + "REFERENCES supplier_credit_notes (id), "
+                + "CONSTRAINT fk_supplier_credit_refund_bank FOREIGN KEY (bank_account_id) "
+                + "REFERENCES chart_of_accounts (id))");
+        createIndexIfMissing(connection, "idx_supplier_credit_source_bill", "supplier_credit_notes",
+                "company_id, source_bill_id");
+        createIndexIfMissing(connection, "idx_supplier_credit_alloc_bill", "supplier_credit_allocations",
+                "company_id, target_bill_id");
+    }
+
+    private void applyPurchaseControls(Connection connection) throws SQLException {
+        if (tableExists(connection, "bills")) {
+            addColumnIfMissing(connection, "bills", "vendor_document_reference", "VARCHAR(120) NULL");
+        }
+        if (tableExists(connection, "credit_card_charges")) {
+            addColumnIfMissing(connection, "credit_card_charges", "vendor_document_reference", "VARCHAR(120) NULL");
+        }
+        if (tableExists(connection, "written_cheques")) {
+            addColumnIfMissing(connection, "written_cheques", "vendor_document_reference", "VARCHAR(120) NULL");
+        }
+        boolean sqlite = isSqlite(connection);
+        String identity = sqlite ? "INTEGER PRIMARY KEY AUTOINCREMENT"
+                : "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY";
+        String dateType = "DATE";
+        String dateTimeType = sqlite ? "DATETIME" : "DATETIME(6)";
+        boolean dependenciesExist = tableExists(connection, "companies")
+                && tableExists(connection, "chart_of_accounts")
+                && tableExists(connection, "general_journals");
+        String foreignKeys = dependenciesExist
+                ? ", CONSTRAINT fk_card_settlements_company FOREIGN KEY (company_id) REFERENCES companies (id)"
+                    + ", CONSTRAINT fk_card_settlements_card FOREIGN KEY (card_account_id) REFERENCES chart_of_accounts (id)"
+                    + ", CONSTRAINT fk_card_settlements_bank FOREIGN KEY (bank_account_id) REFERENCES chart_of_accounts (id)"
+                    + ", CONSTRAINT fk_card_settlements_journal FOREIGN KEY (journal_id) REFERENCES general_journals (id)"
+                : "";
+        execute(connection, "CREATE TABLE IF NOT EXISTS card_liability_settlements ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, card_account_id BIGINT NOT NULL, "
+                + "bank_account_id BIGINT NOT NULL, settlement_date " + dateType + " NOT NULL, "
+                + "amount DECIMAL(19,2) NOT NULL, statement_reference VARCHAR(120) NOT NULL, "
+                + "journal_id BIGINT NOT NULL, created_at " + dateTimeType + " NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                + "CONSTRAINT uk_card_settlements_company_card_reference "
+                + "UNIQUE (company_id, card_account_id, statement_reference), "
+                + "CONSTRAINT uk_card_settlements_journal UNIQUE (journal_id)"
+                + foreignKeys + ")");
+        createIndexIfMissing(connection, "idx_card_settlements_company_date",
+                "card_liability_settlements", "company_id, settlement_date");
+    }
+
+    private void applyPurchaseOrders(Connection connection) throws SQLException {
+        boolean sqlite = isSqlite(connection);
+        String identity = sqlite ? "INTEGER PRIMARY KEY AUTOINCREMENT"
+                : "BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY";
+        String dateTimeType = sqlite ? "DATETIME" : "DATETIME(6)";
+        boolean companyVendor = tableExists(connection, "companies") && tableExists(connection, "vendors");
+        String orderFks = companyVendor
+                ? ", FOREIGN KEY (company_id) REFERENCES companies (id), FOREIGN KEY (vendor_id) REFERENCES vendors (id)"
+                : "";
+        execute(connection, "CREATE TABLE IF NOT EXISTS purchase_orders ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, vendor_id BIGINT NOT NULL, "
+                + "order_number VARCHAR(100) NOT NULL, order_date DATE NOT NULL, tax_regime VARCHAR(30) NOT NULL, "
+                + "status VARCHAR(24) NOT NULL, subtotal DECIMAL(19,2) NOT NULL, total_tax DECIMAL(19,2) NOT NULL, "
+                + "total_amount DECIMAL(19,2) NOT NULL, notes VARCHAR(1000) NULL, cancelled_at " + dateTimeType + " NULL, "
+                + "CONSTRAINT uk_purchase_orders_company_number UNIQUE (company_id, order_number)"
+                + orderFks + ")");
+        createIndexIfMissing(connection, "idx_purchase_orders_company_date",
+                "purchase_orders", "company_id, order_date");
+        execute(connection, "CREATE TABLE IF NOT EXISTS purchase_order_lines ("
+                + "id " + identity + ", purchase_order_id BIGINT NOT NULL, expense_account_id BIGINT NULL, "
+                + "line_number INTEGER NOT NULL, description VARCHAR(500) NOT NULL, quantity DECIMAL(19,2) NOT NULL, "
+                + "unit_price DECIMAL(19,2) NOT NULL, line_total DECIMAL(19,2) NOT NULL, "
+                + "FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders (id) ON DELETE CASCADE"
+                + (tableExists(connection, "chart_of_accounts")
+                    ? ", FOREIGN KEY (expense_account_id) REFERENCES chart_of_accounts (id)" : "") + ")");
+        execute(connection, "CREATE TABLE IF NOT EXISTS purchase_order_tax_lines ("
+                + "id " + identity + ", purchase_order_line_id BIGINT NOT NULL, tax_item_id BIGINT NULL, "
+                + "tax_item_code VARCHAR(40) NOT NULL, tax_item_name VARCHAR(255) NOT NULL, "
+                + "tax_rate DECIMAL(7,5) NOT NULL, agency_code VARCHAR(40) NOT NULL, agency_name VARCHAR(255) NOT NULL, "
+                + "payable_account_number VARCHAR(40) NULL, itc_account_number VARCHAR(40) NULL, "
+                + "purchase_return_line VARCHAR(20) NULL, taxable_base DECIMAL(19,2) NOT NULL, "
+                + "tax_amount DECIMAL(19,2) NOT NULL, "
+                + "CONSTRAINT uk_purchase_order_tax_line_code UNIQUE (purchase_order_line_id, tax_item_code), "
+                + "FOREIGN KEY (purchase_order_line_id) REFERENCES purchase_order_lines (id) ON DELETE CASCADE"
+                + (tableExists(connection, "tax_items")
+                    ? ", FOREIGN KEY (tax_item_id) REFERENCES tax_items (id)" : "") + ")");
+        execute(connection, "CREATE TABLE IF NOT EXISTS purchase_order_receipts ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, purchase_order_id BIGINT NOT NULL, "
+                + "receipt_date DATE NOT NULL, reference VARCHAR(120) NULL, status VARCHAR(16) NOT NULL, "
+                + "FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders (id))");
+        execute(connection, "CREATE TABLE IF NOT EXISTS purchase_order_receipt_lines ("
+                + "id " + identity + ", receipt_id BIGINT NOT NULL, purchase_order_line_id BIGINT NOT NULL, "
+                + "quantity DECIMAL(19,2) NOT NULL, received_amount DECIMAL(19,2) NOT NULL, "
+                + "FOREIGN KEY (receipt_id) REFERENCES purchase_order_receipts (id) ON DELETE CASCADE, "
+                + "FOREIGN KEY (purchase_order_line_id) REFERENCES purchase_order_lines (id))");
+        String allocationBillLineFk = tableExists(connection, "bill_line_items")
+                ? ", FOREIGN KEY (bill_line_item_id) REFERENCES bill_line_items (id)" : "";
+        execute(connection, "CREATE TABLE IF NOT EXISTS purchase_order_bill_allocations ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, purchase_order_id BIGINT NOT NULL, "
+                + "purchase_order_line_id BIGINT NOT NULL, bill_id BIGINT NOT NULL, bill_line_item_id BIGINT NOT NULL, "
+                + "quantity DECIMAL(19,2) NOT NULL, net_amount DECIMAL(19,2) NOT NULL, "
+                + "tax_amount DECIMAL(19,2) NOT NULL, total_amount DECIMAL(19,2) NOT NULL, "
+                + "FOREIGN KEY (company_id) REFERENCES companies (id), "
+                + "FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders (id), "
+                + "FOREIGN KEY (purchase_order_line_id) REFERENCES purchase_order_lines (id), "
+                + "FOREIGN KEY (bill_id) REFERENCES bills (id)" + allocationBillLineFk + ")");
+        createIndexIfMissing(connection, "idx_purchase_order_allocations_order",
+                "purchase_order_bill_allocations", "company_id, purchase_order_id");
+        createIndexIfMissing(connection, "idx_purchase_order_receipts_order",
+                "purchase_order_receipts", "company_id, purchase_order_id");
+    }
+
+    private void applyBankTransactionMatching(Connection connection) throws SQLException {
+        String columnDefinition = isSqlite(connection)
+                ? "BIGINT NULL REFERENCES journal_entries (id)"
+                : "BIGINT NULL";
+        addColumnIfMissing(connection, "bank_transactions", "matched_journal_entry_id", columnDefinition);
+        if (!isSqlite(connection)) {
+            ensureForeignKey(connection, "bank_transactions", "matched_journal_entry_id",
+                    "journal_entries", "fk_bank_transactions_matched_entry");
+        }
+
+        createUniqueIndexIfMissing(connection, "uk_bank_transactions_matched_journal_entry",
+                "bank_transactions", "matched_journal_entry_id");
+    }
+
+    private void applyJournalTaxConfigurationSnapshots(Connection connection) throws SQLException {
+        addColumnIfMissing(connection, "journal_entries", "tax_rate_snapshot", "DECIMAL(7,5) NULL");
+        addColumnIfMissing(connection, "journal_entries", "tax_for_sales_snapshot", "BOOLEAN NULL");
+        addColumnIfMissing(connection, "journal_entries", "tax_for_purchases_snapshot", "BOOLEAN NULL");
+        addColumnIfMissing(connection, "journal_entries", "tax_sales_return_line_snapshot", "VARCHAR(20) NULL");
+        addColumnIfMissing(connection, "journal_entries", "tax_purchase_return_line_snapshot", "VARCHAR(20) NULL");
+        addColumnIfMissing(connection, "journal_entries", "tax_agency_snapshot_id", "BIGINT NULL");
+        addColumnIfMissing(connection, "journal_entries", "tax_payable_account_snapshot_id", "BIGINT NULL");
+        addColumnIfMissing(connection, "journal_entries", "tax_itc_account_snapshot_id", "BIGINT NULL");
+    }
+
+    private void applyTaxFilingSettlements(Connection connection) throws SQLException {
+        if (!tableExists(connection, "companies")
+                || !tableExists(connection, "tax_filing_periods")
+                || !tableExists(connection, "chart_of_accounts")
+                || !tableExists(connection, "general_journals")) {
+            throw new SQLException("Tax filing settlement migration requires the current tax and accounting tables.");
+        }
+        applyTaxFilingSettlementRows(connection);
+    }
+
+    private void applyBankReconciliationReopening(Connection connection) throws SQLException {
+            addColumnIfMissing(connection, "chart_of_accounts", "bank_statement_account_id_hash",
+                    "VARCHAR(64) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_sessions", "status",
+                    "VARCHAR(16) NOT NULL DEFAULT 'COMPLETED'");
+            addColumnIfMissing(connection, "bank_reconciliation_sessions", "reopen_state_captured",
+                    "BOOLEAN NOT NULL DEFAULT FALSE");
+            addColumnIfMissing(connection, "bank_reconciliation_sessions", "reopened_at",
+                    (isSqlite(connection) ? "DATETIME" : "DATETIME(6)") + " NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_sessions", "reopened_by", "VARCHAR(255) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_sessions", "reopen_reason", "VARCHAR(500) NULL");
+
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "statement_transaction_id",
+                    "BIGINT NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "statement_transaction_date",
+                    "DATE NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "statement_description",
+                    "VARCHAR(1000) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "statement_reference",
+                    "VARCHAR(500) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "statement_fit_id",
+                    "VARCHAR(255) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "statement_source_hash",
+                    "VARCHAR(64) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "statement_amount",
+                    "DECIMAL(19,2) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "source_document_type",
+                    "VARCHAR(32) NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "source_document_id",
+                    "BIGINT NULL");
+            addColumnIfMissing(connection, "bank_reconciliation_report_lines", "source_status_before",
+                    "VARCHAR(32) NULL");
+
+            if (isSqlite(connection)) {
+                if (!rebuildSqliteReconciliationReportLines(connection)) {
+                    createUniqueIndexIfMissing(connection, "uk_bank_reconciliation_report_journal_entry",
+                            "bank_reconciliation_report_lines", "session_id, journal_entry_id");
+                }
+
+            } else {
+                dropSingleColumnUniqueIndex(connection, "bank_reconciliation_report_lines", "journal_entry_id");
+                createUniqueIndexIfMissing(connection, "uk_bank_reconciliation_report_journal_entry",
+                        "bank_reconciliation_report_lines", "session_id, journal_entry_id");
+            }
+        }
+
+    private void applyFiscalYearAuditHistory(Connection connection) throws SQLException {
+        if (!tableExists(connection, "companies") || !tableExists(connection, "fiscal_years")) {
+            throw new SQLException("Fiscal-year audit migration requires companies and fiscal_years tables.");
+        }
+        boolean sqlite = isSqlite(connection);
+        String identity = sqlite ? "INTEGER NOT NULL PRIMARY KEY" : "BIGINT NOT NULL AUTO_INCREMENT";
+        String primaryKey = sqlite ? "" : ", PRIMARY KEY (id)";
+        String dateTimeType = sqlite ? "DATETIME" : "DATETIME(6)";
+        execute(connection, "CREATE TABLE IF NOT EXISTS fiscal_year_audit_events ("
+                + "id " + identity + primaryKey
+                + ", company_id BIGINT NOT NULL"
+                + ", fiscal_year_id BIGINT NOT NULL"
+                + ", event_type VARCHAR(20) NOT NULL"
+                + ", event_date DATE NOT NULL"
+                + ", occurred_at " + dateTimeType + " NOT NULL"
+                + ", actor VARCHAR(500) NOT NULL"
+                + ", fiscal_year_label VARCHAR(255) NOT NULL"
+                + ", fiscal_year_start_date DATE NOT NULL"
+                + ", fiscal_year_end_date DATE NOT NULL"
+                + ", net_income DECIMAL(19,2) NULL"
+                + ", journal_number VARCHAR(255) NULL"
+                + ", CONSTRAINT fk_fiscal_year_audit_company FOREIGN KEY (company_id) REFERENCES companies (id)"
+                + ", CONSTRAINT fk_fiscal_year_audit_year FOREIGN KEY (fiscal_year_id) REFERENCES fiscal_years (id)"
+                + ")");
+        createIndexIfMissing(connection, "idx_fiscal_year_audit_company",
+                "fiscal_year_audit_events", "company_id");
+        createIndexIfMissing(connection, "idx_fiscal_year_audit_fiscal_year",
+                "fiscal_year_audit_events", "fiscal_year_id, occurred_at");
+
+        if (tableExists(connection, "general_journals")) {
+            execute(connection, """
+                    INSERT INTO fiscal_year_audit_events (
+                        company_id, fiscal_year_id, event_type, event_date, occurred_at, actor,
+                        fiscal_year_label, fiscal_year_start_date, fiscal_year_end_date, net_income, journal_number)
+                    SELECT fiscal_year.company_id, fiscal_year.id, 'CLOSED',
+                           COALESCE(fiscal_year.closed_date, fiscal_year.end_date),
+                           COALESCE(fiscal_year.updated_at, fiscal_year.created_at),
+                           COALESCE(NULLIF(fiscal_year.closed_by, ''), 'legacy'),
+                           fiscal_year.label, fiscal_year.start_date, fiscal_year.end_date,
+                           fiscal_year.net_income, journal.journal_number
+                    FROM fiscal_years fiscal_year
+                    LEFT JOIN general_journals journal ON journal.id = fiscal_year.closing_journal_id
+                    WHERE UPPER(fiscal_year.status) = 'CLOSED'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM fiscal_year_audit_events event
+                          WHERE event.fiscal_year_id = fiscal_year.id
+                      )
+                    """);
+        } else {
+            execute(connection, """
+                    INSERT INTO fiscal_year_audit_events (
+                        company_id, fiscal_year_id, event_type, event_date, occurred_at, actor,
+                        fiscal_year_label, fiscal_year_start_date, fiscal_year_end_date, net_income, journal_number)
+                    SELECT fiscal_year.company_id, fiscal_year.id, 'CLOSED',
+                           COALESCE(fiscal_year.closed_date, fiscal_year.end_date),
+                           COALESCE(fiscal_year.updated_at, fiscal_year.created_at),
+                           COALESCE(NULLIF(fiscal_year.closed_by, ''), 'legacy'),
+                           fiscal_year.label, fiscal_year.start_date, fiscal_year.end_date,
+                           fiscal_year.net_income, NULL
+                    FROM fiscal_years fiscal_year
+                    WHERE UPPER(fiscal_year.status) = 'CLOSED'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM fiscal_year_audit_events event
+                          WHERE event.fiscal_year_id = fiscal_year.id
+                      )
+                    """);
+        }
+    }
+
+    private void applyDocumentEvidence(Connection connection) throws SQLException {
+        if (!tableExists(connection, "companies")) {
+            throw new SQLException("Document audit migration requires the companies table.");
+        }
+
+        boolean sqlite = isSqlite(connection);
+        String identity = sqlite ? "INTEGER NOT NULL PRIMARY KEY" : "BIGINT NOT NULL AUTO_INCREMENT";
+        String primaryKey = sqlite ? "" : ", PRIMARY KEY (id)";
+        String companyIdType = sqlite ? "INTEGER" : "BIGINT";
+        String dateTimeType = sqlite ? "DATETIME" : "DATETIME(6)";
+
+        if (tableExists(connection, "invoice_final_pdfs")) {
+            addColumnIfMissing(connection, "invoice_final_pdfs", "pdf_sha256", "CHAR(64) NULL");
+            addColumnIfMissing(connection, "invoice_final_pdfs", "created_by", "VARCHAR(255) NULL");
+            backfillPdfHashes(connection);
+        }
+        if (tableExists(connection, "document_attachments")) {
+            addColumnIfMissing(connection, "document_attachments", "content_sha256", "CHAR(64) NULL");
+            backfillAttachmentHashes(connection);
+        }
+
+        execute(connection, "CREATE TABLE IF NOT EXISTS document_audit_events ("
+                + "id " + identity + primaryKey
+                + ", company_id " + companyIdType + " NOT NULL"
+                + ", event_type VARCHAR(40) NOT NULL"
+                + ", target_type VARCHAR(32) NOT NULL"
+                + ", target_id BIGINT NULL"
+                + ", invoice_id BIGINT NULL"
+                + ", bill_id BIGINT NULL"
+                + ", filename VARCHAR(255) NULL"
+                + ", content_type VARCHAR(100) NULL"
+                + ", content_length BIGINT NULL"
+                + ", content_sha256 CHAR(64) NULL"
+                + ", occurred_at " + dateTimeType + " NOT NULL"
+                + ", actor VARCHAR(255) NOT NULL"
+                + ", CONSTRAINT fk_document_audit_company FOREIGN KEY (company_id) "
+                + "REFERENCES companies (id) ON DELETE CASCADE"
+                + ")");
+        createIndexIfMissing(connection, "idx_document_audit_company_time",
+                "document_audit_events", "company_id, occurred_at");
+        createIndexIfMissing(connection, "idx_document_audit_invoice_time",
+                "document_audit_events", "company_id, invoice_id, occurred_at");
+        createIndexIfMissing(connection, "idx_document_audit_bill_time",
+                "document_audit_events", "company_id, bill_id, occurred_at");
+    }
+
+    private void applyEncryptedMigrationPreviews(Connection connection) throws SQLException {
+        boolean sqlite = connection.getMetaData().getDatabaseProductName().toLowerCase(Locale.ROOT)
+                .contains("sqlite");
+        execute(connection, "CREATE TABLE IF NOT EXISTS migration_import_previews ("
+                + "token_hash CHAR(64) NOT NULL PRIMARY KEY, "
+                + "requested_by VARCHAR(255) NOT NULL, "
+                + "company_id BIGINT NOT NULL, "
+                + "expires_at_epoch BIGINT NOT NULL, "
+                + "encrypted_package " + (sqlite ? "BLOB" : "LONGBLOB") + " NOT NULL)");
+        if (sqlite) {
+            execute(connection, "CREATE INDEX IF NOT EXISTS idx_migration_previews_expiry "
+                    + "ON migration_import_previews (expires_at_epoch)");
+        } else if (!indexExists(connection, "migration_import_previews", "idx_migration_previews_expiry")) {
+            execute(connection, "CREATE INDEX idx_migration_previews_expiry "
+                    + "ON migration_import_previews (expires_at_epoch)");
+        }
+    }
+
+    private boolean indexExists(Connection connection, String table, String index) throws SQLException {
+        try (ResultSet results = connection.getMetaData().getIndexInfo(connection.getCatalog(), null, table,
+                false, false)) {
+            while (results.next()) {
+                if (index.equalsIgnoreCase(results.getString("INDEX_NAME"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void backfillPdfHashes(Connection connection) throws SQLException {
+        List<ChecksumBackfill> hashes = new ArrayList<>();
+        try (PreparedStatement select = connection.prepareStatement(
+                "SELECT invoice_id, pdf_data FROM invoice_final_pdfs WHERE pdf_sha256 IS NULL");
+             ResultSet rows = select.executeQuery()) {
+            while (rows.next()) {
+                byte[] content = rows.getBytes("pdf_data");
+                if (content == null || content.length == 0) {
+                    throw new SQLException("A stored final invoice PDF has no content.");
+                }
+                hashes.add(new ChecksumBackfill(rows.getLong("invoice_id"), sha256(content)));
+            }
+        }
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE invoice_final_pdfs SET pdf_sha256 = ? WHERE invoice_id = ?")) {
+            for (ChecksumBackfill hash : hashes) {
+                update.setString(1, hash.sha256());
+                update.setLong(2, hash.id());
+                update.addBatch();
+            }
+            update.executeBatch();
+        }
+    }
+
+    private void backfillAttachmentHashes(Connection connection) throws SQLException {
+        if (!tableExists(connection, "document_attachment_contents")) {
+            try (Statement statement = connection.createStatement();
+                 ResultSet count = statement.executeQuery("SELECT COUNT(*) FROM document_attachments")) {
+                if (count.next() && count.getLong(1) > 0) {
+                    throw new SQLException("Attachment content storage is missing; document hashes cannot be backfilled.");
+                }
+            }
+            return;
+        }
+        try (Statement statement = connection.createStatement();
+             ResultSet missing = statement.executeQuery("""
+                     SELECT COUNT(*) FROM document_attachments attachment
+                     LEFT JOIN document_attachment_contents content
+                       ON content.attachment_id = attachment.id
+                     WHERE content.attachment_id IS NULL
+                     """)) {
+            if (missing.next() && missing.getLong(1) > 0) {
+                throw new SQLException("An attachment has no stored content; document hashes cannot be backfilled.");
+            }
+        }
+
+        List<ChecksumBackfill> hashes = new ArrayList<>();
+        try (PreparedStatement select = connection.prepareStatement("""
+                SELECT attachment.id, content.content
+                FROM document_attachments attachment
+                JOIN document_attachment_contents content
+                  ON content.attachment_id = attachment.id
+                WHERE attachment.content_sha256 IS NULL
+                """);
+             ResultSet rows = select.executeQuery()) {
+            while (rows.next()) {
+                byte[] content = rows.getBytes("content");
+                if (content == null || content.length == 0) {
+                    throw new SQLException("An attachment has no content; document hashes cannot be backfilled.");
+                }
+                hashes.add(new ChecksumBackfill(rows.getLong("id"), sha256(content)));
+            }
+        }
+        try (PreparedStatement update = connection.prepareStatement(
+                "UPDATE document_attachments SET content_sha256 = ? WHERE id = ?")) {
+            for (ChecksumBackfill hash : hashes) {
+                update.setString(1, hash.sha256());
+                update.setLong(2, hash.id());
+                update.addBatch();
+            }
+            update.executeBatch();
+        }
+    }
+
+    private String sha256(byte[] content) throws SQLException {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new SQLException("SHA-256 is unavailable for document integrity migration.", exception);
+        }
+    }
+
+    private record ChecksumBackfill(long id, String sha256) {
+    }
+
+    private void dropSingleColumnUniqueIndex(Connection connection, String table, String column)
+                throws SQLException {
+            String actualTable = findTableName(connection, table);
+            if (actualTable == null) {
+                return;
+            }
+            Map<String, List<String>> uniqueIndexes = new LinkedHashMap<>();
+            try (ResultSet indexes = connection.getMetaData().getIndexInfo(
+                    connection.getCatalog(), null, actualTable, true, false)) {
+                while (indexes.next()) {
+                    String indexName = indexes.getString("INDEX_NAME");
+                    String indexColumn = indexes.getString("COLUMN_NAME");
+                    if (indexName != null && indexColumn != null) {
+                        uniqueIndexes.computeIfAbsent(indexName, ignored -> new ArrayList<>()).add(indexColumn);
+                    }
+                }
+            }
+            for (Map.Entry<String, List<String>> index : uniqueIndexes.entrySet()) {
+                if (index.getValue().size() == 1 && column.equalsIgnoreCase(index.getValue().getFirst())) {
+                    String databaseProduct = connection.getMetaData().getDatabaseProductName()
+                            .toLowerCase(Locale.ROOT);
+                    if (databaseProduct.contains("mysql")) {
+                        execute(connection, "ALTER TABLE " + actualTable + " DROP INDEX " + index.getKey());
+                    } else if (databaseProduct.contains("h2")
+                            && index.getKey().matches("(?i).+_INDEX_[A-Z0-9]+")) {
+                        String constraintName = index.getKey().replaceFirst("(?i)_INDEX_[A-Z0-9]+$", "");
+                        execute(connection, "ALTER TABLE " + actualTable + " DROP CONSTRAINT " + constraintName);
+                    } else {
+                        execute(connection, "DROP INDEX " + index.getKey());
+                    }
+                }
+            }
+        }
+
+    private boolean rebuildSqliteReconciliationReportLines(Connection connection) throws SQLException {
+            String createSql;
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")) {
+                statement.setString(1, "bank_reconciliation_report_lines");
+                try (ResultSet result = statement.executeQuery()) {
+                    if (!result.next()) {
+                        return false;
+                    }
+                    createSql = result.getString(1);
+                }
+            }
+
+            java.util.regex.Pattern legacyConstraint = java.util.regex.Pattern.compile(
+                    "(?i)(?:CONSTRAINT\\s+[^\\s]+\\s+)?UNIQUE\\s*\\(\\s*journal_entry_id\\s*\\)");
+            java.util.regex.Matcher constraintMatcher = legacyConstraint.matcher(createSql);
+            if (!constraintMatcher.find()) {
+                return java.util.regex.Pattern.compile(
+                        "(?i)UNIQUE\\s*\\(\\s*session_id\\s*,\\s*journal_entry_id\\s*\\)")
+                        .matcher(createSql).find();
+            }
+            String replacement = "CONSTRAINT uk_bank_reconciliation_report_journal_entry "
+                    + "UNIQUE (session_id, journal_entry_id)";
+            String rebuiltSql = constraintMatcher.replaceFirst(replacement);
+            rebuiltSql = rebuiltSql.replaceFirst(
+                    "(?i)(CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?)[\"`\\[]?"
+                            + "bank_reconciliation_report_lines[\"`\\]]?",
+                    "$1bank_reconciliation_report_lines_v1_25");
+            if (!rebuiltSql.contains("bank_reconciliation_report_lines_v1_25")) {
+                throw new SQLException("Could not safely rebuild the SQLite reconciliation report table.");
+            }
+
+            List<String> dependentObjects = new ArrayList<>();
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT sql FROM sqlite_master "
+                            + "WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL")) {
+                statement.setString(1, "bank_reconciliation_report_lines");
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        dependentObjects.add(result.getString(1));
+                    }
+                }
+            }
+
+            List<String> columns = new ArrayList<>();
+            try (Statement statement = connection.createStatement();
+                 ResultSet result = statement.executeQuery("PRAGMA table_info(bank_reconciliation_report_lines)")) {
+                while (result.next()) {
+                    columns.add(result.getString("name"));
+                }
+            }
+            if (columns.isEmpty()) {
+                throw new SQLException("SQLite reconciliation report table has no columns.");
+            }
+            String columnList = columns.stream().map(this::quoteSqliteIdentifier)
+                    .collect(Collectors.joining(", "));
+            execute(connection, rebuiltSql);
+            execute(connection, "INSERT INTO bank_reconciliation_report_lines_v1_25 (" + columnList + ") "
+                    + "SELECT " + columnList + " FROM bank_reconciliation_report_lines");
+            execute(connection, "DROP TABLE bank_reconciliation_report_lines");
+            execute(connection, "ALTER TABLE bank_reconciliation_report_lines_v1_25 "
+                    + "RENAME TO bank_reconciliation_report_lines");
+            for (String objectSql : dependentObjects) {
+                execute(connection, objectSql);
+            }
+            return true;
+        }
+
+    private String quoteSqliteIdentifier(String identifier) {
+            return "\"" + identifier.replace("\"", "\"\"") + "\"";
+        }
+    private void applyTaxFilingSettlementRows(Connection connection) throws SQLException {
+        String identity = isSqlite(connection) ? "INTEGER PRIMARY KEY" : "BIGINT NOT NULL AUTO_INCREMENT";
+        String createdAt = isSqlite(connection) ? "DATETIME NOT NULL" : "DATETIME(6) NOT NULL";
+        String tableSql = "CREATE TABLE IF NOT EXISTS tax_filing_settlements ("
+                + "id " + identity + (isSqlite(connection) ? "" : ", PRIMARY KEY (id)")
+                + ", company_id BIGINT NOT NULL"
+                + ", period_id BIGINT NOT NULL"
+                + ", type VARCHAR(20) NOT NULL"
+                + ", amount DECIMAL(19,2) NOT NULL"
+                + ", settlement_date DATE NOT NULL"
+                + ", bank_account_id BIGINT NULL"
+                + ", journal_id BIGINT NOT NULL"
+                + ", posted_by VARCHAR(255) NOT NULL"
+                + ", created_at " + createdAt
+                + ", CONSTRAINT fk_tax_filing_settlements_company FOREIGN KEY (company_id) REFERENCES companies (id)"
+                + ", CONSTRAINT fk_tax_filing_settlements_period FOREIGN KEY (period_id) "
+                + "REFERENCES tax_filing_periods (id)"
+                + ", CONSTRAINT fk_tax_filing_settlements_bank FOREIGN KEY (bank_account_id) "
+                + "REFERENCES chart_of_accounts (id)"
+                + ", CONSTRAINT fk_tax_filing_settlements_journal FOREIGN KEY (journal_id) "
+                + "REFERENCES general_journals (id))";
+        execute(connection, tableSql);
+        createIndexIfMissing(connection, "idx_tax_filing_settlements_company_period",
+                "tax_filing_settlements", "company_id, period_id");
+
+        if (!columnExists(connection, "tax_filing_periods", "payment_journal_id")) {
+            throw new SQLException("Tax filing periods are missing payment journal history.");
+        }
+        execute(connection, """
+                INSERT INTO tax_filing_settlements (
+                    company_id, period_id, type, amount, settlement_date, bank_account_id,
+                    journal_id, posted_by, created_at
+                )
+                SELECT period.company_id, period.id, 'PAYMENT', ABS(period.net_owing),
+                       COALESCE(period.paid_date, CURRENT_DATE), NULL, period.payment_journal_id,
+                       'legacy', CURRENT_TIMESTAMP
+                FROM tax_filing_periods period
+                WHERE period.status = 'PAID'
+                  AND period.net_owing > 0
+                  AND period.payment_journal_id IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM tax_filing_settlements settlement
+                      WHERE settlement.period_id = period.id
+                  )
+                """);
+        execute(connection, """
+                UPDATE tax_filing_periods
+                SET status = 'SETTLED'
+                WHERE status = 'PAID' AND net_owing = 0
+                """);
+        execute(connection, """
+                UPDATE tax_filing_periods
+                SET status = 'FILED', paid_date = NULL
+                WHERE status = 'PAID'
+                  AND (net_owing < 0 OR payment_journal_id IS NULL)
+                """);
     }
 
     private void applyCompanyLogosAndDocumentCorrections(Connection connection) throws SQLException {
@@ -850,6 +1692,23 @@ public class DatabaseSchemaVersionService {
             }
         }
         execute(connection, "CREATE INDEX " + index + " ON " + table + " (" + columns + ")");
+    }
+
+    private void createUniqueIndexIfMissing(Connection connection, String index, String table, String columns)
+            throws SQLException {
+        String actualTable = findTableName(connection, table);
+        if (actualTable == null) {
+            return;
+        }
+        try (ResultSet indexes = connection.getMetaData().getIndexInfo(
+                connection.getCatalog(), null, actualTable, false, false)) {
+            while (indexes.next()) {
+                if (index.equalsIgnoreCase(indexes.getString("INDEX_NAME"))) {
+                    return;
+                }
+            }
+        }
+        execute(connection, "CREATE UNIQUE INDEX " + index + " ON " + table + " (" + columns + ")");
     }
 
     private void ensureForeignKey(Connection connection, String table, String column, String targetTable,

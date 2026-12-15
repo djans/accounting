@@ -42,7 +42,7 @@ public class BillPaymentPostingService {
 
         GeneralJournal jl = buildPaymentJournal(payment);
         GeneralJournal saved = journalService.createJournal(jl);
-        journalService.postJournal(saved.getId(), "auto-bill-payment");
+        journalService.postJournal(saved.getId(), companyContext.currentUser().getEmail());
     }
 
     @Transactional

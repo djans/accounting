@@ -8,6 +8,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,9 +23,11 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 public class DocumentAttachmentWebController {
 
     private final DocumentAttachmentService attachmentService;
+    private final MessageSource messageSource;
 
-    public DocumentAttachmentWebController(DocumentAttachmentService attachmentService) {
+    public DocumentAttachmentWebController(DocumentAttachmentService attachmentService, MessageSource messageSource) {
         this.attachmentService = attachmentService;
+        this.messageSource = messageSource;
     }
 
     @PostMapping(value = "/invoices/{invoiceId}/attachments", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -31,9 +35,9 @@ public class DocumentAttachmentWebController {
                                 RedirectAttributes attributes) {
         try {
             attachmentService.addInvoiceAttachment(invoiceId, file);
-            attributes.addFlashAttribute("flashSuccess", "Attachment uploaded.");
-        } catch (Exception e) {
-            attributes.addFlashAttribute("flashError", "Could not upload attachment: " + e.getMessage());
+            attributes.addFlashAttribute("flashSuccess", message("attachments.upload.success"));
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            attributes.addFlashAttribute("flashError", message("attachments.upload.failure", exception.getMessage()));
         }
         return "redirect:/invoices/" + invoiceId;
     }
@@ -48,10 +52,14 @@ public class DocumentAttachmentWebController {
     @PostMapping("/invoices/{invoiceId}/attachments/{attachmentId}/delete")
     public String deleteInvoice(@PathVariable Long invoiceId, @PathVariable Long attachmentId,
                                 RedirectAttributes attributes) {
-        if (attachmentService.deleteInvoiceAttachment(invoiceId, attachmentId)) {
-            attributes.addFlashAttribute("flashSuccess", "Attachment deleted.");
-        } else {
-            attributes.addFlashAttribute("flashError", "Attachment not found.");
+        try {
+            if (attachmentService.deleteInvoiceAttachment(invoiceId, attachmentId)) {
+                attributes.addFlashAttribute("flashSuccess", message("attachments.delete.success"));
+            } else {
+                attributes.addFlashAttribute("flashError", message("attachments.notFound"));
+            }
+        } catch (IllegalStateException exception) {
+            attributes.addFlashAttribute("flashError", message("attachments.delete.failure", exception.getMessage()));
         }
         return "redirect:/invoices/" + invoiceId;
     }
@@ -61,9 +69,9 @@ public class DocumentAttachmentWebController {
                              RedirectAttributes attributes) {
         try {
             attachmentService.addBillAttachment(billId, file);
-            attributes.addFlashAttribute("flashSuccess", "Attachment uploaded.");
-        } catch (Exception e) {
-            attributes.addFlashAttribute("flashError", "Could not upload attachment: " + e.getMessage());
+            attributes.addFlashAttribute("flashSuccess", message("attachments.upload.success"));
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            attributes.addFlashAttribute("flashError", message("attachments.upload.failure", exception.getMessage()));
         }
         return "redirect:/bills/" + billId;
     }
@@ -78,10 +86,14 @@ public class DocumentAttachmentWebController {
     @PostMapping("/bills/{billId}/attachments/{attachmentId}/delete")
     public String deleteBill(@PathVariable Long billId, @PathVariable Long attachmentId,
                              RedirectAttributes attributes) {
-        if (attachmentService.deleteBillAttachment(billId, attachmentId)) {
-            attributes.addFlashAttribute("flashSuccess", "Attachment deleted.");
-        } else {
-            attributes.addFlashAttribute("flashError", "Attachment not found.");
+        try {
+            if (attachmentService.deleteBillAttachment(billId, attachmentId)) {
+                attributes.addFlashAttribute("flashSuccess", message("attachments.delete.success"));
+            } else {
+                attributes.addFlashAttribute("flashError", message("attachments.notFound"));
+            }
+        } catch (IllegalStateException exception) {
+            attributes.addFlashAttribute("flashError", message("attachments.delete.failure", exception.getMessage()));
         }
         return "redirect:/bills/" + billId;
     }
@@ -95,5 +107,10 @@ public class DocumentAttachmentWebController {
                         .filename(attachment.filename(), StandardCharsets.UTF_8).build().toString())
                 .contentLength(attachment.content().length)
                 .body(attachment.content());
+    }
+
+    private String message(String key, Object... arguments) {
+        return messageSource.getMessage(key, arguments.length == 0 ? null : arguments,
+                key, LocaleContextHolder.getLocale());
     }
 }

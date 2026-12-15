@@ -9,6 +9,7 @@ import com.cogitosum.entity.TaxReturnRowSnapshot;
 import com.cogitosum.repository.BillRepository;
 import com.cogitosum.repository.CreditCardChargeRepository;
 import com.cogitosum.repository.InvoiceRepository;
+import com.cogitosum.repository.SupplierCreditNoteRepository;
 import com.cogitosum.repository.TaxFilingPeriodRepository;
 import com.cogitosum.repository.TaxReturnRowSnapshotRepository;
 import com.cogitosum.repository.WrittenChequeRepository;
@@ -56,6 +57,7 @@ class TaxReturnSnapshotServiceTest {
         TaxReturnRowDTO total = new TaxReturnRowDTO(
                 "tax.detail.returnLine105", "105", null, new BigDecimal("25.00"), true, false);
         TaxFilingService service = spy(new TaxFilingService());
+        injectEmptySupplierCredits(service, 7L);
         ReflectionTestUtils.setField(service, "periodRepository", periods);
         ReflectionTestUtils.setField(service, "returnRowSnapshotRepository", snapshots);
         ReflectionTestUtils.setField(service, "companyContext", companyContext);
@@ -100,6 +102,7 @@ class TaxReturnSnapshotServiceTest {
                 "tax.detail.returnLine101", "101", BigDecimal.ZERO, null, false, false);
 
         TaxFilingService service = spy(new TaxFilingService());
+        injectEmptySupplierCredits(service, 7L);
         ReflectionTestUtils.setField(service, "periodRepository", periods);
         ReflectionTestUtils.setField(service, "returnRowSnapshotRepository", snapshots);
         ReflectionTestUtils.setField(service, "companyContext", companyContext);
@@ -132,6 +135,7 @@ class TaxReturnSnapshotServiceTest {
         when(snapshots.findByPeriodIdOrderByDisplayOrderAsc(12L)).thenReturn(List.of(saved));
 
         TaxFilingService service = spy(new TaxFilingService());
+        injectEmptySupplierCredits(service, 7L);
         ReflectionTestUtils.setField(service, "periodRepository", periods);
         ReflectionTestUtils.setField(service, "returnRowSnapshotRepository", snapshots);
         ReflectionTestUtils.setField(service, "companyContext", companyContext);
@@ -158,5 +162,12 @@ class TaxReturnSnapshotServiceTest {
         company.setLegalName("Company Ltd.");
         period.setCompany(company);
         return period;
+    }
+
+    private void injectEmptySupplierCredits(TaxFilingService service, Long companyId) {
+        SupplierCreditNoteRepository supplierCredits = mock(SupplierCreditNoteRepository.class);
+        when(supplierCredits.findByCompanyIdAndStatusAndCreditDateBetweenOrderByCreditDateDescIdDesc(
+                eq(companyId), any(), any(), any())).thenReturn(List.of());
+        ReflectionTestUtils.setField(service, "supplierCreditNoteRepository", supplierCredits);
     }
 }

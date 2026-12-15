@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import javax.sql.DataSource;
 import java.nio.file.Path;
@@ -120,6 +121,193 @@ class DatabaseBackupServiceTargetImportTest {
         var fullBackup = new ObjectMapper().readTree(migrationService.exportDatabase());
         assertEquals(2, fullBackup.path("tables").size());
         assertEquals(30, fullBackup.findValue("payment_terms_days").intValue());
+    }
+
+    @Test
+    void excludesTemporaryMigrationPreviewsAndClearsThemAtTheDestination() throws Exception {
+        DriverManagerDataSource sourceDataSource = sqliteDataSource("preview-source.sqlite");
+        JdbcTemplate sourceJdbc = new JdbcTemplate(sourceDataSource);
+        sourceJdbc.execute("""
+                CREATE TABLE migration_records (
+                    id INTEGER PRIMARY KEY,
+                    enabled BOOLEAN NOT NULL,
+                    payload BLOB NOT NULL
+                )
+                """);
+        sourceJdbc.execute("""
+                CREATE TABLE migration_import_previews (
+                    token_hash CHAR(64) PRIMARY KEY,
+                    requested_by VARCHAR(255) NOT NULL,
+                    company_id BIGINT NOT NULL,
+                    expires_at_epoch BIGINT NOT NULL,
+                    encrypted_package BLOB NOT NULL
+                )
+                """);
+        sourceJdbc.update("INSERT INTO migration_records (id, enabled, payload) VALUES (1, TRUE, X'01')");
+        sourceJdbc.update("""
+                INSERT INTO migration_import_previews
+                    (token_hash, requested_by, company_id, expires_at_epoch, encrypted_package)
+                VALUES ('source-token', 'admin', 1, 2000000000, X'01')
+                """);
+        targetJdbc.execute("""
+                CREATE TABLE migration_import_previews (
+                    token_hash CHAR(64) PRIMARY KEY,
+                    requested_by VARCHAR(255) NOT NULL,
+                    company_id BIGINT NOT NULL,
+                    expires_at_epoch BIGINT NOT NULL,
+                    encrypted_package BLOB NOT NULL
+                )
+                """);
+        targetJdbc.update("""
+                INSERT INTO migration_import_previews
+                    (token_hash, requested_by, company_id, expires_at_epoch, encrypted_package)
+                VALUES ('target-token', 'admin', 1, 2000000000, X'02')
+                """);
+
+        DatabaseBackupService exporter = new DatabaseBackupService(
+                sourceJdbc, sourceDataSource, new ObjectMapper(), mock(EntityManager.class));
+        DatabaseBackupService.MigrationExport export =
+                exporter.exportDatabaseForMigration(targetDataSource);
+        var backup = new ObjectMapper().readTree(export.content());
+
+        assertEquals(List.of("migration_records"), export.exportedTables());
+        assertFalse(backup.path("tables").toString().contains("migration_import_previews"));
+        assertEquals(1, exporter.importDatabaseInto(export.content(), targetDataSource));
+        assertEquals(0, targetJdbc.queryForObject(
+                "SELECT COUNT(*) FROM migration_import_previews", Integer.class));
+
+        targetJdbc.update("""
+                INSERT INTO migration_import_previews
+                    (token_hash, requested_by, company_id, expires_at_epoch, encrypted_package)
+                VALUES ('restore-token', 'admin', 1, 2000000000, X'03')
+                """);
+        DatabaseBackupService restorer = new DatabaseBackupService(
+                targetJdbc, targetDataSource, new ObjectMapper(), mock(EntityManager.class));
+        assertEquals(1, restorer.importDatabase(export.content()));
+        assertEquals(0, targetJdbc.queryForObject(
+                "SELECT COUNT(*) FROM migration_import_previews", Integer.class));
+    }
+
+    @Test
+    void fullRestoreRejectsAnOmittedTableBeforeClearingAnyRows() throws Exception {
+        DriverManagerDataSource source = sqliteDataSource("complete-backup-source.sqlite");
+        JdbcTemplate sourceJdbc = new JdbcTemplate(source);
+        sourceJdbc.execute("CREATE TABLE migration_records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)");
+        sourceJdbc.execute("CREATE TABLE second_records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)");
+        sourceJdbc.update("INSERT INTO migration_records (id, value) VALUES (1, 'keep')");
+        sourceJdbc.update("INSERT INTO second_records (id, value) VALUES (2, 'also keep')");
+        DatabaseBackupService backupService = new DatabaseBackupService(
+                sourceJdbc, source, new ObjectMapper(), mock(EntityManager.class));
+
+        ObjectNode incomplete = (ObjectNode) new ObjectMapper().readTree(backupService.exportDatabase());
+        tools.jackson.databind.node.ArrayNode tables =
+                (tools.jackson.databind.node.ArrayNode) incomplete.path("tables");
+        int omittedIndex = -1;
+        for (int index = 0; index < tables.size(); index++) {
+            if ("second_records".equals(tables.get(index).path("name").asText())) {
+                omittedIndex = index;
+                break;
+            }
+        }
+        assertTrue(omittedIndex >= 0);
+        tables.remove(omittedIndex);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> backupService.importDatabase(new ObjectMapper().writeValueAsBytes(incomplete)));
+
+        assertTrue(exception.getMessage().contains("integrity manifest"));
+        assertEquals(1, sourceJdbc.queryForObject(
+                "SELECT COUNT(*) FROM migration_records WHERE id = 1", Integer.class));
+        assertEquals(1, sourceJdbc.queryForObject(
+                "SELECT COUNT(*) FROM second_records WHERE id = 2", Integer.class));
+    }
+
+    @Test
+    void rejectsModifiedBackupRowsBeforeClearingAnyData() throws Exception {
+        DriverManagerDataSource source = sqliteDataSource("tampered-backup-source.sqlite");
+        JdbcTemplate sourceJdbc = new JdbcTemplate(source);
+        sourceJdbc.execute("CREATE TABLE migration_records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)");
+        sourceJdbc.update("INSERT INTO migration_records (id, value) VALUES (1, 'keep')");
+        DatabaseBackupService backupService = new DatabaseBackupService(
+                sourceJdbc, source, new ObjectMapper(), mock(EntityManager.class));
+
+        ObjectNode tampered = (ObjectNode) new ObjectMapper().readTree(backupService.exportDatabase());
+        ((ObjectNode) tampered.path("tables").get(0).path("rows").get(0)).put("value", "changed");
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> backupService.importDatabase(new ObjectMapper().writeValueAsBytes(tampered)));
+
+        assertTrue(exception.getMessage().contains("integrity check failed"));
+        assertEquals("keep", sourceJdbc.queryForObject(
+                "SELECT value FROM migration_records WHERE id = 1", String.class));
+    }
+
+    @Test
+    void rejectsLegacyFullBackupWithMissingTableBeforeClearingRows() throws Exception {
+        DriverManagerDataSource source = sqliteDataSource("legacy-complete-backup-source.sqlite");
+        JdbcTemplate sourceJdbc = new JdbcTemplate(source);
+        sourceJdbc.execute("CREATE TABLE migration_records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)");
+        sourceJdbc.execute("CREATE TABLE second_records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)");
+        sourceJdbc.update("INSERT INTO migration_records (id, value) VALUES (1, 'keep')");
+        sourceJdbc.update("INSERT INTO second_records (id, value) VALUES (2, 'also keep')");
+        DatabaseBackupService backupService = new DatabaseBackupService(
+                sourceJdbc, source, new ObjectMapper(), mock(EntityManager.class));
+        ObjectNode legacy = (ObjectNode) new ObjectMapper().readTree(backupService.exportDatabase());
+        legacy.put("version", 1);
+        legacy.remove("manifest");
+        tools.jackson.databind.node.ArrayNode tables =
+                (tools.jackson.databind.node.ArrayNode) legacy.path("tables");
+        int omittedIndex = -1;
+        for (int index = 0; index < tables.size(); index++) {
+            if ("second_records".equals(tables.get(index).path("name").asText())) {
+                omittedIndex = index;
+                break;
+            }
+        }
+        assertTrue(omittedIndex >= 0);
+        tables.remove(omittedIndex);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> backupService.importDatabase(new ObjectMapper().writeValueAsBytes(legacy)));
+
+        assertTrue(exception.getMessage().contains("table inventory"));
+        assertEquals(1, sourceJdbc.queryForObject(
+                "SELECT COUNT(*) FROM migration_records WHERE id = 1", Integer.class));
+        assertEquals(1, sourceJdbc.queryForObject(
+                "SELECT COUNT(*) FROM second_records WHERE id = 2", Integer.class));
+    }
+
+    @Test
+    void rollsBackCrossDatabaseRestoreWhenForeignKeyValidationFindsAnOrphan() throws Exception {
+        targetJdbc.execute("CREATE TABLE parent_records (id INTEGER PRIMARY KEY)");
+        targetJdbc.execute("""
+                CREATE TABLE child_records (
+                    id INTEGER PRIMARY KEY,
+                    parent_id INTEGER NOT NULL,
+                    CONSTRAINT fk_child_parent FOREIGN KEY (parent_id) REFERENCES parent_records (id)
+                )
+                """);
+        targetJdbc.update("INSERT INTO parent_records (id) VALUES (1)");
+        targetJdbc.update("INSERT INTO child_records (id, parent_id) VALUES (1, 1)");
+        byte[] backup = """
+                {
+                  "format": "cogitosum-accounting-backup",
+                  "version": 1,
+                  "tables": [
+                    {"name":"parent_records","rows":[{"id":2}]},
+                    {"name":"child_records","rows":[{"id":2,"parent_id":99}]}
+                  ]
+                }
+                """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        IllegalStateException exception = assertThrows(IllegalStateException.class,
+                () -> service.importDatabaseInto(backup, targetDataSource));
+
+        assertTrue(exception.getMessage().contains("orphan references"));
+        assertEquals(1, targetJdbc.queryForObject("SELECT COUNT(*) FROM parent_records WHERE id = 1", Integer.class));
+        assertEquals(1, targetJdbc.queryForObject(
+                "SELECT COUNT(*) FROM child_records WHERE id = 1 AND parent_id = 1", Integer.class));
+        assertEquals(0, targetJdbc.queryForObject("SELECT COUNT(*) FROM parent_records WHERE id = 2", Integer.class));
     }
 
     @Test
@@ -237,6 +425,110 @@ class DatabaseBackupServiceTargetImportTest {
         assertEquals(6, mysqlCompatibleExporter.importDatabaseInto(
                 mysqlToSqlite.content(), sqliteReturnTarget));
         assertInvestmentData(sqliteReturnTarget);
+    }
+
+    @Test
+    void migratesSalesQuoteDatesBetweenSqliteAndMysqlCompatibleSchemasInBothDirections() throws Exception {
+        DriverManagerDataSource sqliteSource = sqliteDataSource("sales-quotes-source.sqlite");
+        DriverManagerDataSource mysqlCompatibleTarget = mysqlCompatibleDataSource("sales_quotes_mysql_target");
+        createSalesQuoteDateSchema(sqliteSource);
+        createSalesQuoteDateSchema(mysqlCompatibleTarget);
+        new JdbcTemplate(sqliteSource).update(
+                "INSERT INTO sales_quotes (id, quote_date, valid_until) VALUES (?, ?, ?)",
+                1L, java.sql.Date.valueOf("2026-09-30"), java.sql.Date.valueOf("2026-10-30"));
+
+        DatabaseBackupService sqliteExporter = new DatabaseBackupService(
+                new JdbcTemplate(sqliteSource), sqliteSource, new ObjectMapper(), mock(EntityManager.class));
+        var sqliteToMysql = sqliteExporter.exportDatabaseForMigration(mysqlCompatibleTarget);
+        assertTrue(sqliteToMysql.exportedTables().stream().anyMatch(name -> name.equalsIgnoreCase("sales_quotes")));
+        assertEquals(1, sqliteExporter.importDatabaseInto(sqliteToMysql.content(), mysqlCompatibleTarget));
+        assertSalesQuoteDates(mysqlCompatibleTarget);
+
+        DriverManagerDataSource sqliteReturnTarget = sqliteDataSource("sales-quotes-return.sqlite");
+        createSalesQuoteDateSchema(sqliteReturnTarget);
+        DatabaseBackupService mysqlExporter = new DatabaseBackupService(
+                new JdbcTemplate(mysqlCompatibleTarget), mysqlCompatibleTarget,
+                new ObjectMapper(), mock(EntityManager.class));
+        var mysqlToSqlite = mysqlExporter.exportDatabaseForMigration(sqliteReturnTarget);
+        assertEquals(1, mysqlExporter.importDatabaseInto(mysqlToSqlite.content(), sqliteReturnTarget));
+        assertSalesQuoteDates(sqliteReturnTarget);
+    }
+
+    @Test
+    void migratesDocumentEvidenceAndChecksumsBetweenSqliteAndMysqlCompatibleSchemasInBothDirections()
+            throws Exception {
+        DriverManagerDataSource sqliteSource = sqliteDataSource("document-evidence-source.sqlite");
+        DriverManagerDataSource mysqlCompatibleTarget = mysqlCompatibleDataSource("document_evidence_target");
+        createDocumentEvidenceSchema(sqliteSource);
+        createDocumentEvidenceSchema(mysqlCompatibleTarget);
+        insertDocumentEvidenceSample(sqliteSource);
+
+        DatabaseBackupService sqliteExporter = new DatabaseBackupService(
+                new JdbcTemplate(sqliteSource), sqliteSource, new ObjectMapper(), mock(EntityManager.class));
+        var sqliteToMysql = sqliteExporter.exportDatabaseForMigration(mysqlCompatibleTarget);
+        assertTrue(sqliteToMysql.exportedTables().stream()
+                .anyMatch(name -> name.equalsIgnoreCase("document_audit_events")));
+        assertEquals(5, sqliteExporter.importDatabaseInto(sqliteToMysql.content(), mysqlCompatibleTarget));
+        assertDocumentEvidence(mysqlCompatibleTarget);
+
+        DriverManagerDataSource sqliteReturnTarget = sqliteDataSource("document-evidence-return.sqlite");
+        createDocumentEvidenceSchema(sqliteReturnTarget);
+        DatabaseBackupService mysqlExporter = new DatabaseBackupService(
+                new JdbcTemplate(mysqlCompatibleTarget), mysqlCompatibleTarget,
+                new ObjectMapper(), mock(EntityManager.class));
+        var mysqlToSqlite = mysqlExporter.exportDatabaseForMigration(sqliteReturnTarget);
+        assertEquals(5, mysqlExporter.importDatabaseInto(mysqlToSqlite.content(), sqliteReturnTarget));
+        assertDocumentEvidence(sqliteReturnTarget);
+    }
+
+    @Test
+    void refusesToExportDocumentBytesWhenTheirStoredChecksumDoesNotMatch() throws Exception {
+        DriverManagerDataSource source = sqliteDataSource("corrupt-document-source.sqlite");
+        createDocumentEvidenceSchema(source);
+        insertDocumentEvidenceSample(source);
+        JdbcTemplate jdbc = new JdbcTemplate(source);
+        jdbc.update("UPDATE document_attachment_contents SET content = ? WHERE attachment_id = 11",
+                "tampered content".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        DatabaseBackupService exporter = new DatabaseBackupService(
+                jdbc, source, new ObjectMapper(), mock(EntityManager.class));
+
+        assertThrows(IllegalStateException.class, exporter::exportDatabase);
+    }
+
+    @Test
+    void recordsDatabaseRestoreInTheRestoredCompanyAuditTrail() throws Exception {
+        DriverManagerDataSource source = mysqlCompatibleDataSource("document_restore_audit");
+        createDocumentEvidenceSchema(source);
+        insertDocumentEvidenceSample(source);
+        DatabaseBackupService backupService = new DatabaseBackupService(
+                new JdbcTemplate(source), source, new ObjectMapper(), mock(EntityManager.class));
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        ObjectNode legacyBackup = (ObjectNode) new ObjectMapper().readTree(backupService.exportDatabase());
+        legacyBackup.put("version", 1);
+        legacyBackup.remove("manifest");
+        for (var table : legacyBackup.path("tables")) {
+            if ("document_attachments".equals(table.path("name").asText())) {
+                for (var row : table.path("rows")) {
+                    ((ObjectNode) row).remove("content_sha256");
+                }
+            } else if ("invoice_final_pdfs".equals(table.path("name").asText())) {
+                for (var row : table.path("rows")) {
+                    ((ObjectNode) row).remove("pdf_sha256");
+                }
+            }
+        }
+        byte[] backup = new ObjectMapper().writeValueAsBytes(legacyBackup);
+
+        backupService.importDatabase(backup);
+
+        JdbcTemplate jdbc = new JdbcTemplate(source);
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM document_audit_events
+                WHERE event_type = 'DATABASE_RESTORED' AND actor = 'system' AND company_id = 1
+                """, Integer.class));
+        assertTrue(jdbc.queryForObject("""
+                SELECT content_sha256 FROM document_attachments WHERE id = 11
+                """, String.class) != null);
     }
 
     @Test
@@ -371,6 +663,97 @@ class DatabaseBackupServiceTargetImportTest {
                     FOREIGN KEY (to_institution_id) REFERENCES investment_institutions (id)
                 )
                 """);
+    }
+
+    private void createSalesQuoteDateSchema(DataSource dataSource) {
+        new JdbcTemplate(dataSource).execute("""
+                CREATE TABLE sales_quotes (
+                    id BIGINT NOT NULL PRIMARY KEY,
+                    quote_date DATE NOT NULL,
+                    valid_until DATE NOT NULL
+                )
+                """);
+    }
+
+    private void createDocumentEvidenceSchema(DataSource dataSource) throws Exception {
+        boolean sqlite;
+        try (var connection = dataSource.getConnection()) {
+            sqlite = connection.getMetaData().getDatabaseProductName().toLowerCase(java.util.Locale.ROOT)
+                    .contains("sqlite");
+        }
+        String identity = sqlite ? "INTEGER PRIMARY KEY" : "BIGINT AUTO_INCREMENT PRIMARY KEY";
+        String dateTimeType = sqlite ? "DATETIME" : "DATETIME(6)";
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        jdbc.execute("CREATE TABLE companies (id BIGINT NOT NULL PRIMARY KEY)");
+        jdbc.execute("CREATE TABLE document_attachments ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, invoice_id BIGINT, bill_id BIGINT, "
+                + "filename VARCHAR(255) NOT NULL, content_type VARCHAR(100) NOT NULL, "
+                + "content_length BIGINT NOT NULL, content_sha256 CHAR(64), created_at "
+                + dateTimeType + " NOT NULL)");
+        jdbc.execute("CREATE TABLE document_attachment_contents ("
+                + "attachment_id BIGINT NOT NULL PRIMARY KEY, content BLOB NOT NULL)");
+        jdbc.execute("CREATE TABLE invoice_final_pdfs ("
+                + "invoice_id BIGINT NOT NULL PRIMARY KEY, pdf_data BLOB NOT NULL, pdf_sha256 CHAR(64), "
+                + "created_by VARCHAR(255), created_at " + dateTimeType + " NOT NULL)");
+        jdbc.execute("CREATE TABLE document_audit_events ("
+                + "id " + identity + ", company_id BIGINT NOT NULL, event_type VARCHAR(40) NOT NULL, "
+                + "target_type VARCHAR(32) NOT NULL, target_id BIGINT, invoice_id BIGINT, bill_id BIGINT, "
+                + "filename VARCHAR(255), content_type VARCHAR(100), content_length BIGINT, "
+                + "content_sha256 CHAR(64), occurred_at " + dateTimeType + " NOT NULL, actor VARCHAR(255) NOT NULL)");
+    }
+
+    private void insertDocumentEvidenceSample(DataSource dataSource) {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        byte[] attachment = "supporting document".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] finalPdf = "final invoice".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Timestamp createdAt = Timestamp.valueOf("2026-10-19 10:15:00");
+        jdbc.update("INSERT INTO companies (id) VALUES (1)");
+        jdbc.update("""
+                INSERT INTO document_attachments
+                    (id, company_id, invoice_id, filename, content_type, content_length, content_sha256, created_at)
+                VALUES (11, 1, 21, 'support.pdf', 'application/pdf', ?, ?, ?)
+                """, attachment.length, DocumentAuditService.sha256(attachment), createdAt);
+        jdbc.update("INSERT INTO document_attachment_contents (attachment_id, content) VALUES (11, ?)",
+                attachment);
+        jdbc.update("""
+                INSERT INTO invoice_final_pdfs
+                    (invoice_id, pdf_data, pdf_sha256, created_by, created_at)
+                VALUES (21, ?, ?, 'accountant@example.test', ?)
+                """, finalPdf, DocumentAuditService.sha256(finalPdf), createdAt);
+        jdbc.update("""
+                INSERT INTO document_audit_events
+                    (id, company_id, event_type, target_type, target_id, invoice_id, filename,
+                     content_type, content_length, content_sha256, occurred_at, actor)
+                VALUES (31, 1, 'ATTACHMENT_UPLOADED', 'ATTACHMENT', 11, 21, 'support.pdf',
+                        'application/pdf', ?, ?, ?, 'accountant@example.test')
+                """, attachment.length, DocumentAuditService.sha256(attachment), createdAt);
+    }
+
+    private void assertDocumentEvidence(DataSource dataSource) {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        byte[] attachment = jdbc.queryForObject(
+                "SELECT content FROM document_attachment_contents WHERE attachment_id = 11", byte[].class);
+        byte[] finalPdf = jdbc.queryForObject(
+                "SELECT pdf_data FROM invoice_final_pdfs WHERE invoice_id = 21", byte[].class);
+        assertArrayEquals("supporting document".getBytes(java.nio.charset.StandardCharsets.UTF_8), attachment);
+        assertArrayEquals("final invoice".getBytes(java.nio.charset.StandardCharsets.UTF_8), finalPdf);
+        assertEquals(DocumentAuditService.sha256(attachment), jdbc.queryForObject(
+                "SELECT content_sha256 FROM document_attachments WHERE id = 11", String.class));
+        assertEquals(DocumentAuditService.sha256(finalPdf), jdbc.queryForObject(
+                "SELECT pdf_sha256 FROM invoice_final_pdfs WHERE invoice_id = 21", String.class));
+        assertEquals("accountant@example.test", jdbc.queryForObject(
+                "SELECT actor FROM document_audit_events WHERE id = 31", String.class));
+    }
+
+    private void assertSalesQuoteDates(DataSource dataSource) {
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        assertEquals(java.sql.Date.valueOf("2026-09-30"),
+                jdbc.queryForObject("SELECT quote_date FROM sales_quotes WHERE id = 1", java.sql.Date.class));
+        assertEquals(java.sql.Date.valueOf("2026-10-30"),
+                jdbc.queryForObject("SELECT valid_until FROM sales_quotes WHERE id = 1", java.sql.Date.class));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM sales_quotes WHERE quote_date BETWEEN ? AND ?",
+                Integer.class, java.sql.Date.valueOf("2026-09-30"), java.sql.Date.valueOf("2026-10-01")));
     }
 
     private void insertInvestmentSample(DataSource dataSource) {

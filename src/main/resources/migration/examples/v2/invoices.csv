@@ -1,0 +1,2 @@
+source_id,invoice_number,customer_source_id,invoice_date,due_date,status,subtotal,gst_amount,hst_amount,qst_amount,total_amount,opening_paid_amount,tax_regime,notes
+invoice-001,EX-INV-001,customer-001,2026-07-01,2026-07-31,PAID,100.00,5.00,0.00,0.00,105.00,0.00,QC,Sample paid invoice with linked payment

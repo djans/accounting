@@ -26,12 +26,12 @@ class FinancialStatementsPdfServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0) + " — Épreuve");
         FinancialStatementsPdfService service = new FinancialStatementsPdfService(messages);
         Map<String, Object> emptyTrialBalance = Map.of(
-                "accounts", Map.of(), "totalDebits", BigDecimal.ZERO, "totalCredits", BigDecimal.ZERO);
+                "accounts", Map.of(), "totalDebits", new BigDecimal("1"), "totalCredits", new BigDecimal("1"));
         Map<String, Object> reports = Map.of(
                 "trialBalanceBeforeClose", emptyTrialBalance,
                 "trialBalance", emptyTrialBalance,
                 "balanceSheet", Map.of("assets", List.of(), "liabilities", List.of(), "equity", List.of(),
-                        "totalAssets", BigDecimal.ZERO, "totalLiabilities", BigDecimal.ZERO,
+                        "totalAssets", new BigDecimal("12.5"), "totalLiabilities", BigDecimal.ZERO,
                         "totalEquity", BigDecimal.ZERO, "netIncome", BigDecimal.ZERO,
                         "totalLiabilitiesAndEquity", BigDecimal.ZERO),
                 "incomeStatement", Map.of("revenue", List.of(), "expenses", List.of(),
@@ -47,6 +47,8 @@ class FinancialStatementsPdfServiceTest {
             String text = new PDFTextStripper().getText(document);
             assertTrue(text.contains("Société d'essai"));
             assertTrue(text.contains("Épreuve"));
+            assertTrue(text.contains("1.00 CAD"));
+            assertTrue(text.contains("12.50 CAD"));
         }
     }
 }

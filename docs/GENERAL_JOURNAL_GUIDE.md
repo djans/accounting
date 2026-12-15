@@ -33,7 +33,10 @@ The main journal for recording all accounting transactions.
 **Journal Statuses:**
 - **DRAFT** - Journal is being prepared and can be edited or deleted.
 - **POSTED** - Journal affects the general ledger. Editing posted journals is
-  controlled by the company's posted-journal editing setting.
+  controlled by the company's posted-journal editing setting, but system
+  journals linked to source documents and journals with reconciled lines cannot
+  be edited directly. Reverse and repost instead to preserve document and bank
+  statement history.
 - **REVERSED** - The posted journal has been reversed; the system also creates
   and posts an offsetting journal.
 - **CANCELLED** - A retained status value; the REST API does not expose a
@@ -43,8 +46,12 @@ The main journal for recording all accounting transactions.
 Individual debit/credit lines within a journal.
 
 **Requirements:**
-- Each journal must balance (Total Debits = Total Credits)
-- Each entry must reference an account from the Chart of Accounts
+- Each journal must contain at least two lines and balance (Total Debits = Total Credits).
+- Each line must have either a positive debit or a positive credit, never both, and amounts are limited to two decimal places.
+- Each line must reference an active account from the same company.
+- New journals always start as `DRAFT`; callers cannot set the status or journal number through the REST API.
+- Manual journal tax lines retain the tax rate, agency, account mapping, eligibility and return-line mapping used when the journal is created. Reversals copy those tax snapshots.
+- Generic reversal is limited to directly entered journals. Reverse source-linked invoices, credits, payments, transfers, card activity and tax filings through their source workflow.
 
 ### General Ledger
 Maintains posted journal activity for each account. The web ledger, dashboard account balances, and Chart of Accounts use the same natural-side ending balance: the applicable opening balance plus posted journal activity after its opening-balance date. The opening balance is a starting baseline and does not itself post a journal; debit and credit totals remain totals of posted journal entries. Opening balances must be represented by a balanced opening journal when they are to form part of the accounting ledger and trial balance.
@@ -107,6 +114,11 @@ Content-Type: application/json
 DELETE /api/chart-of-accounts/{id}
 ```
 
+This operation deactivates the account instead of physically deleting it, so
+existing journals and reports retain their account history. Inactive accounts
+remain available to historical reports but are omitted from active-account
+selection.
+
 ### General Journal Management
 
 #### Create Journal (Draft)
@@ -120,14 +132,14 @@ Content-Type: application/json
   "reference": "INV-001",
   "entries": [
     {
-      "account": {"id": 1},
+      "accountId": 1,
       "debit": 1000.00,
       "credit": 0.00,
       "description": "Accounts Receivable - Customer A",
       "lineNumber": 1
     },
     {
-      "account": {"id": 4},
+      "accountId": 4,
       "debit": 0.00,
       "credit": 1000.00,
       "description": "Sales Revenue",
@@ -179,7 +191,7 @@ Content-Type: application/json
 Finalizes the journal and updates the General Ledger.
 
 ```
-PUT /api/journals/{id}/post?postedBy=John%20Smith
+PUT /api/journals/{id}/post
 ```
 
 Response:
@@ -189,7 +201,7 @@ Response:
   "journalNumber": "JL-ABC12345",
   "status": "POSTED",
   "postedDate": "2024-05-24T10:30:00",
-  "postedBy": "John Smith"
+  "postedBy": "authenticated-user"
 }
 ```
 
@@ -199,6 +211,10 @@ Creates an offsetting journal entry to reverse a posted journal.
 ```
 PUT /api/journals/{id}/reverse?reason=Incorrect%20account%20coding
 ```
+
+Posting and reversal record the authenticated principal; the actor cannot be
+chosen by a request parameter. Reversal is rejected for source-linked journals
+so their originating document and related reports remain synchronized.
 
 #### Delete Journal (Draft Only)
 ```
@@ -311,13 +327,18 @@ Response:
 
 The consolidated web report is available at `/reports/accounting`. It supports
 an as-of date for the balance sheet and both trial balances, plus a separate
-start/end period for the income statement. Its after-closing trial balance and
+start/end period for the income statement. The income-period end cannot be
+after the report's as-of date, and its start cannot be after its end. Its after-closing trial balance and
 balance sheet include posted fiscal-year closing journals; the before-closing
 trial balance removes those closing journals and their reversals. Period income
 statements likewise exclude closing journals so a closed period continues to
 show its revenue, expenses, and profit. PDF and CSV downloads use the selected
-dates and the authenticated company's data. The legacy `/accounting/trial-balance`
-web path redirects to this consolidated report.
+dates and the authenticated company's data. When omitted, the income period
+defaults to the company's configured fiscal-year start through the report date.
+Dated trial balances and balance sheets use configured opening balances as of
+the report date and exclude journal activity on or before each account's opening
+balance date. The legacy `/accounting/trial-balance` web path redirects to this
+consolidated report.
 
 #### Account Type Balances
 ```
@@ -378,16 +399,16 @@ Entry: Debit Cash, Credit Accounts Receivable
      "narrative": "Invoice created",
      "reference": "INV-001",
      "entries": [
-       {"account": {"id": 3}, "debit": 1656.50, "credit": 0},
-       {"account": {"id": 4}, "debit": 0, "credit": 1570.00},
-       {"account": {"id": 2}, "debit": 0, "credit": 86.50}
+       {"accountId": 3, "debit": 1656.50, "credit": 0},
+       {"accountId": 4, "debit": 0, "credit": 1570.00},
+       {"accountId": 2, "debit": 0, "credit": 86.50}
      ]
    }
    ```
 
 3. **Then Post It:**
    ```
-   PUT /api/journals/{id}/post?postedBy=System
+   PUT /api/journals/{id}/post
    ```
 
 ## Typical Chart of Accounts Setup (Canadian Company)
@@ -450,8 +471,8 @@ PUT /api/journals/{id}
 
 ### Step 4: Post Journal
 ```bash
-# Finalize journal - updates GL
-PUT /api/journals/{id}/post?postedBy=accountant_name
+# Finalize journal - updates GL using the authenticated actor
+PUT /api/journals/{id}/post
 ```
 
 ### Step 5: Review Financial Reports
@@ -469,12 +490,19 @@ GET /api/accounting-reports/income-statement
 ## Validation Rules
 
 1. **Journal Balance:** Total Debits must equal Total Credits
-2. **Account Validation:** All accounts must exist in Chart of Accounts
-3. **Status Workflow:** DRAFT journals can be posted; a POSTED journal can be
+2. **Line Validation:** Every journal has at least two lines; each line has one positive debit or credit only, no negative or zero lines, and no amount precision beyond cents.
+3. **Account Validation:** All accounts must exist, belong to the company and be active when the journal is created or posted.
+4. **Status Workflow:** DRAFT journals can be posted; a POSTED journal can be
    reversed, which posts an offsetting journal and marks the original REVERSED.
-4. **Edit Restrictions:** Only DRAFT journals can be deleted. Editing a POSTED
+5. **Edit Restrictions:** Only directly entered DRAFT journals can be deleted. Editing a POSTED
    journal is allowed only when enabled for the company; fiscal-year locks
-   still apply.
+   still apply. Source-linked journals cannot be changed through the generic journal editor.
+6. **Fiscal-year posting dates:** A journal may be posted only when its date is
+   covered by a configured OPEN fiscal year. Dates in CLOSED years and dates
+   before, after, or outside all configured years are rejected; create the
+   fiscal year before posting. The same open-year requirement applies when
+   changing a posted journal's date. Reopening a closed year reverses its
+   closing entry on that fiscal year's end date, within the reopened year.
 
 ## Error Handling
 
@@ -483,9 +511,13 @@ Common errors you may encounter:
 | Error | Cause | Solution |
 |-------|-------|----------|
 | Journal is not balanced | Debits ≠ Credits | Adjust entries so debits equal credits |
+| Invalid journal line | A line is zero, negative, has both sides populated, or exceeds cents precision | Correct the line so exactly one positive amount is entered |
+| Inactive accounts cannot be used | A selected account is inactive | Choose an active account |
 | Only DRAFT journals can be posted | Trying to post non-draft | Check journal status |
 | Only POSTED journals can be reversed | Trying to reverse draft/already reversed | Post the journal first |
+| Source journals must be reversed through their source workflow | A document-generated entry was selected | Cancel or correct the originating document in its own module |
 | Account does not exist | Invalid account ID | Create account first in Chart of Accounts |
+| No open fiscal year covers this date | Posting date is outside all configured OPEN years | Create the fiscal year before posting |
 
 ## Best Practices
 
@@ -500,7 +532,7 @@ Common errors you may encounter:
 All journals maintain:
 - Creation timestamp
 - Posted date and posted by user
-- Status history
+- Current status
 - Reference to source documents
 - Complete entry details
 

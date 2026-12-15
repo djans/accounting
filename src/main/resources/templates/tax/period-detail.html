@@ -17,19 +17,33 @@
                     </span>
                     <span>
                         <a class="btn-portal btn-sm"
-                           th:if="${period.status.name() == 'FILED' or period.status.name() == 'PAID'}"
+                           th:if="${period.status.name() == 'FILED' or period.status.name() == 'PAID' or period.status.name() == 'REFUNDED' or period.status.name() == 'SETTLED'}"
                            th:href="@{/tax/periods/{id}/report(id=${period.id})}"
-                           th:text="#{tax.detail.downloadReturn}">Download tax return PDF</a>
-                        <button id="period-refresh" class="btn-portal btn-sm"><i class="bi bi-arrow-clockwise"></i> <span th:text="#{tax.detail.refresh}">Refresh</span></button>
+                           th:title="#{tax.detail.downloadReturn}"
+                           th:attr="aria-label=#{tax.detail.downloadReturn}">
+                            <i class="bi bi-file-earmark-pdf"></i>
+                        </a>
+                        <button id="period-refresh" class="btn-portal btn-sm"
+                                th:title="#{tax.detail.refresh}"
+                                th:attr="aria-label=#{tax.detail.refresh}">
+                            <i class="bi bi-arrow-clockwise"></i>
+                        </button>
                         <span id="period-spinner" class="spinner-border spinner-border-sm ms-2" style="display:none"></span>
                         <form th:action="@{/tax/periods/{id}/calculate(id=${period.id})}" method="post" style="display:inline"
-                              th:if="${period.status.name() != 'PAID' and period.status.name() != 'CANCELLED'}">
-                            <button class="btn-portal btn-ghost btn-sm"><i class="bi bi-arrow-repeat"></i> <span th:text="#{tax.detail.recalculate}">Recalculate</span></button>
+                              th:if="${period.status.name() == 'OPEN' or period.status.name() == 'CALCULATED'}">
+                            <button class="btn-portal btn-ghost btn-sm"
+                                    th:title="#{tax.detail.recalculate}"
+                                    th:attr="aria-label=#{tax.detail.recalculate}">
+                                <i class="bi bi-arrow-repeat"></i>
+                            </button>
                         </form>
                         <form th:action="@{/tax/periods/{id}/cancel(id=${period.id})}" method="post" style="display:inline"
-                              th:if="${period.status.name() != 'PAID' and period.status.name() != 'CANCELLED'}">
-                            <button class="btn-portal btn-danger btn-sm" th:data-confirm="#{tax.detail.cancelConfirm}" onclick="return confirm(this.getAttribute('data-confirm'))">
-                                <i class="bi bi-x-circle"></i> <span th:text="#{tax.detail.cancel}">Cancel</span>
+                              th:if="${period.status.name() == 'OPEN' or period.status.name() == 'CALCULATED'}">
+                            <button class="btn-portal btn-danger btn-sm"
+                                    th:title="#{tax.detail.cancel}" th:attr="aria-label=#{tax.detail.cancel}"
+                                    th:data-confirm="#{tax.detail.cancelConfirm}"
+                                    onclick="return confirm(this.getAttribute('data-confirm'))">
+                                <i class="bi bi-x-circle"></i>
                             </button>
                         </form>
                     </span>
@@ -108,28 +122,38 @@
             <div class="portal-card" th:if="${period.status.name() == 'OPEN' or period.status.name() == 'CALCULATED'}">
                 <h3 class="portal-card-title" th:text="#{tax.detail.fileReturn}">File Return</h3>
                 <p class="text-muted" th:text="#{tax.detail.fileReturnDesc(${period.agency.name})}">
-                    Submit the totals to <span th:text="${period.agency.name}"></span>.
+                    Prepare the internal return for <span th:text="${period.agency.name}"></span>.
                     ITC/ITR is calculated automatically from the purchase bills in the period.
                     Filing posts the adjustment journal using the calculated totals.
                 </p>
                 <form th:action="@{/tax/periods/{id}/file(id=${period.id})}" method="post">
                     <div class="form-actions">
                         <button id="fileReturnButton" type="submit" class="btn-portal"
+                                th:title="#{tax.detail.fileReturn}"
+                                th:attr="aria-label=#{tax.detail.fileReturn}"
                                 th:disabled="${hasUnmappedReturnLineAmounts}">
-                            <i class="bi bi-send-check"></i> <span th:text="#{tax.detail.fileReturn}">File Return</span>
+                            <i class="bi bi-send-check"></i>
                         </button>
                     </div>
                 </form>
             </div>
 
             <div class="portal-card" th:if="${period.status.name() == 'FILED'}">
-                <h3 class="portal-card-title" th:text="#{tax.detail.recordPayment}">Record Payment</h3>
-                <p class="text-muted" th:text="#{tax.detail.recordPaymentDesc(${period.agency.name})}">
-                    Record the payment sent to <span th:text="${period.agency.name}"></span>.
-                    Selecting a bank account posts a payment journal: Dr Tax Payable / Cr Bank.
+                <h3 class="portal-card-title"
+                    th:text="${period.netOwing.signum() < 0 ? #messages.msg('tax.detail.recordRefund') : #messages.msg('tax.detail.recordPayment')}">
+                    Record settlement
+                </h3>
+                <p class="text-muted"
+                   th:text="${period.netOwing.signum() < 0 ? #messages.msg('tax.detail.recordRefundDesc', period.agency.name) : #messages.msg('tax.detail.recordPaymentDesc', period.agency.name)}">
+                    Record a partial or full payment or refund using an active bank account.
                 </p>
                 <form th:action="@{/tax/periods/{id}/pay(id=${period.id})}" method="post">
                     <div class="form-grid">
+                        <div class="form-field">
+                            <label th:text="#{tax.detail.settlementAmount}">Settlement amount</label>
+                            <input type="number" name="amount" min="0.01" step="0.01" required
+                                   th:max="${outstandingSettlement}" th:value="${outstandingSettlement}"/>
+                        </div>
                         <div class="form-field">
                             <label th:text="#{tax.detail.bankAccount}">Bank Account</label>
                             <select name="bankAccountNumber" required>
@@ -145,7 +169,11 @@
                         </div>
                     </div>
                     <div class="form-actions">
-                        <button type="submit" class="btn-portal btn-success"><i class="bi bi-cash-coin"></i> <span th:text="#{tax.detail.recordPayment}">Record Payment</span></button>
+                        <button type="submit" class="btn-portal btn-success"
+                                th:title="${period.netOwing.signum() < 0 ? #messages.msg('tax.detail.recordRefund') : #messages.msg('tax.detail.recordPayment')}"
+                                th:attr="aria-label=${period.netOwing.signum() < 0 ? #messages.msg('tax.detail.recordRefund') : #messages.msg('tax.detail.recordPayment')}">
+                            <i th:class="${period.netOwing.signum() < 0 ? 'bi bi-cash-stack' : 'bi bi-cash-coin'}"></i>
+                        </button>
                     </div>
                 </form>
             </div>
@@ -175,6 +203,7 @@
                         <td th:text="${d.date}"></td>
                         <td>
                             <a th:if="${d.type == 'INVOICE'}" th:href="@{/invoices/{id}(id=${d.id})}" th:text="${d.number}">INV-000</a>
+                            <a th:if="${d.type == 'CREDIT_NOTE'}" th:href="@{/credit-notes/{id}(id=${d.id})}" th:text="${d.number}">CN-000</a>
                             <a th:if="${d.type == 'JOURNAL'}" th:href="@{/journals/{id}(id=${d.id})}" th:text="${d.number}">JL-000</a>
                         </td>
                         <td th:text="${d.entityName}">Client</td>
@@ -203,6 +232,8 @@
                         <td th:text="${d.date}"></td>
                         <td>
                             <a th:if="${d.type == 'BILL'}" th:href="@{/bills/{id}(id=${d.id})}" th:text="${d.number}">BILL-000</a>
+                            <a th:if="${d.type == 'SUPPLIER_CREDIT'}"
+                               th:href="@{/api/supplier-credits/{id}(id=${d.id})}" th:text="${d.number}">SC-000</a>
                             <span th:if="${d.type == 'CREDIT_CARD_CHARGE' or d.type == 'CHEQUE'}"
                                   th:text="${d.number}">CC-000</span>
                             <a th:if="${d.type == 'JOURNAL'}" th:href="@{/journals/{id}(id=${d.id})}" th:text="${d.number}">JL-000</a>
@@ -224,6 +255,32 @@
                        th:text="${period.paymentJournal.journalNumber}">JL-XXXX</a>
                     — <span th:text="${period.paymentJournal.narrative}"></span>
                 </p>
+            </div>
+            <div class="portal-card" th:if="${not #lists.isEmpty(settlements)}">
+                <h3 class="portal-card-title" th:text="#{tax.detail.settlementHistory}">Settlement history</h3>
+                <table class="table-portal">
+                    <thead>
+                    <tr>
+                        <th th:text="#{tax.detail.paymentDate}">Date</th>
+                        <th th:text="#{tax.detail.settlementType}">Type</th>
+                        <th th:text="#{tax.detail.bankAccount}">Bank account</th>
+                        <th class="num" th:text="#{tax.detail.settlementAmount}">Amount</th>
+                        <th th:text="#{tax.detail.filingJournal}">Journal</th>
+                        <th th:text="#{tax.detail.settledBy}">Recorded by</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr th:each="settlement : ${settlements}">
+                        <td th:text="${settlement.settlementDate()}"></td>
+                        <td th:text="${#messages.msg('tax.detail.settlementType.' + #strings.toLowerCase(settlement.type().name()))}"></td>
+                        <td th:text="${settlement.bankAccountNumber()}"></td>
+                        <td class="num" th:text="${#numbers.formatCurrency(settlement.amount())}"></td>
+                        <td><a th:href="@{/journals/{id}(id=${settlement.journalId()})}"
+                               th:text="${settlement.journalId()}"></a></td>
+                        <td th:text="${settlement.postedBy()}"></td>
+                    </tr>
+                    </tbody>
+                </table>
             </div>
         </section>
     </main>

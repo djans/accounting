@@ -11,18 +11,33 @@
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
                     <h2 class="portal-card-title" th:text="#{database.migration.documentation.heading}">Initial data migration package</h2>
                     <div class="d-flex gap-2">
-                        <a th:href="@{/admin/reset(operation='restart')}" class="btn-portal btn-ghost btn-sm">
-                            <i class="bi bi-arrow-left"></i>
-                            <span th:text="#{database.migration.returnToReset}">Back to reset and import options</span>
+                        <a th:href="@{/admin/reset(operation='restart')}" class="btn-portal btn-ghost btn-sm"
+                           th:title="#{database.migration.returnToReset}" th:aria-label="#{database.migration.returnToReset}">
+                            <i class="bi bi-arrow-left" aria-hidden="true"></i>
                         </a>
                         <a th:href="@{/database/migration/example-package}" class="btn-portal btn-ghost btn-sm"
-                           download="initial-data-migration-v1-example.zip">
-                            <i class="bi bi-file-earmark-zip"></i>
-                            <span th:text="#{database.migration.sampleDownload}">Download a sample ZIP</span>
+                           download="initial-data-migration-v1-example.zip"
+                           th:title="#{database.migration.sampleDownload}" th:aria-label="#{database.migration.sampleDownload}">
+                            <i class="bi bi-file-earmark-zip" aria-hidden="true"></i>
                         </a>
-                        <a th:href="@{/database/migration}" class="btn-portal btn-ghost btn-sm">
-                            <i class="bi bi-upload"></i>
-                            <span th:text="#{database.migration.documentation.back}">Back to migration</span>
+                        <a th:href="@{/database/migration/example-package/v2}" class="btn-portal btn-ghost btn-sm"
+                           download="initial-data-migration-v2-example.zip"
+                           th:title="#{database.migration.sampleDownloadV2}" th:aria-label="#{database.migration.sampleDownloadV2}">
+                            <i class="bi bi-file-earmark-zip-fill" aria-hidden="true"></i>
+                        </a>
+                        <a th:href="@{/database/migration/example-package/v3}" class="btn-portal btn-ghost btn-sm"
+                           download="initial-data-migration-v3-example.zip"
+                           th:title="#{database.migration.sampleDownloadV3}" th:aria-label="#{database.migration.sampleDownloadV3}">
+                            <i class="bi bi-file-earmark-zip-fill" aria-hidden="true"></i>
+                        </a>
+                        <a th:href="@{/database/migration/example-package/v4}" class="btn-portal btn-ghost btn-sm"
+                           download="initial-data-migration-v4-example.zip"
+                           th:title="#{database.migration.sampleDownloadV4}" th:aria-label="#{database.migration.sampleDownloadV4}">
+                            <i class="bi bi-file-earmark-zip-fill" aria-hidden="true"></i>
+                        </a>
+                        <a th:href="@{/database/migration}" class="btn-portal btn-ghost btn-sm"
+                           th:title="#{database.migration.documentation.back}" th:aria-label="#{database.migration.documentation.back}">
+                            <i class="bi bi-upload" aria-hidden="true"></i>
                         </a>
                     </div>
                 </div>
@@ -32,8 +47,62 @@
 
                 <h3 th:text="#{database.migration.documentation.scopeTitle}">Supported data scope</h3>
                 <p th:text="#{database.migration.documentation.scopeDescription}">
-                    Version 1 imports only fields represented by its headers, not every database column. Fields omitted by the package are not restored.
+                    Version 4 is recommended for new migrations. Versions 1 through 3 remain supported for compatibility.
                 </p>
+
+                <h3 th:text="#{database.migration.documentation.v2Title}">Version 2 package additions</h3>
+                <p th:text="#{database.migration.documentation.v2Description}">
+                    Version 2 is recommended for new migrations. It adds account categories and parent links; tax agencies, items, groups and codes; and customer/vendor payment records. Payment records are descriptive and do not post journals.
+                </p>
+                <h3 th:text="#{database.migration.documentation.v3Title}">Version 3 package additions</h3>
+                <p th:text="#{database.migration.documentation.v3Description}">
+                    Version 3 adds credit notes and their descriptive lines, linked to the source invoice. Tax amounts are validated against that invoice. Credit note allocations and refunds remain outside this package format.
+                </p>
+                <h3 th:text="#{database.migration.documentation.v4Title}">Version 4 package additions</h3>
+                <p th:text="#{database.migration.documentation.v4Description}">
+                    Version 4 adds immutable configured-tax snapshots for invoices, bills, and credit notes, plus other-tax totals. It preserves the tax rate, agency, account references, and configured return-line mappings as of the source document.
+                </p>
+                <pre>                # accounts.csv (v2 and later)
+source_id,account_number,account_name,account_type,description,is_active,category,parent_account_source_id
+
+# invoices.csv (v2)
+source_id,invoice_number,customer_source_id,invoice_date,due_date,status,subtotal,gst_amount,hst_amount,qst_amount,total_amount,opening_paid_amount,tax_regime,notes
+
+# bills.csv (v2)
+source_id,bill_number,vendor_source_id,bill_date,due_date,status,subtotal,gst_amount,hst_amount,qst_amount,total_amount,opening_paid_amount,tax_regime,notes
+
+# tax_agencies.csv
+source_id,code,name,address,website,account_number,is_active
+
+# tax_items.csv
+source_id,code,name,rate,for_sales,for_purchases,sales_return_line,purchase_return_line,agency_source_id,payable_account_source_id,itc_account_source_id,is_active
+
+# tax_groups.csv
+source_id,code,name,is_active
+
+# tax_group_items.csv
+source_id,tax_group_source_id,tax_item_source_id
+
+# tax_codes.csv
+source_id,code,name,sales_group_source_id,purchase_group_source_id,is_active
+
+# payments.csv
+source_id,invoice_source_id,bank_account_source_id,ar_account_source_id,amount,payment_date,payment_method,status,transaction_id,notes
+
+# bill_payments.csv
+source_id,bill_source_id,bank_account_source_id,amount,payment_date,payment_method,status,transaction_id,notes
+
+# credit_notes.csv (v3)
+source_id,credit_note_number,invoice_source_id,credit_note_date,status,reason,subtotal,gst_amount,hst_amount,qst_amount,total_amount
+
+# credit_note_lines.csv (v3)
+source_id,credit_note_source_id,line_number,description,quantity,unit_price,total
+
+# invoices.csv, bills.csv, and credit_notes.csv (v4)
+...other_tax_amount
+
+# tax_document_lines.csv (v4)
+source_id,document_type,document_source_id,tax_item_source_id,tax_item_code,tax_item_name,tax_rate,agency_code,agency_name,payable_account_number,itc_account_number,sales_return_line,purchase_return_line,sales_tax,taxable_base,tax_amount</pre>
 
                 <h3 th:text="#{database.migration.documentation.safetyTitle}">Safety and import process</h3>
                 <ul>
@@ -56,11 +125,21 @@ invoice_lines.csv
 bills.csv
 bill_lines.csv
 journal_entries.csv
-journal_lines.csv</pre>
+journal_lines.csv
+tax_agencies.csv
+tax_items.csv
+tax_groups.csv
+tax_group_items.csv
+tax_codes.csv
+payments.csv
+bill_payments.csv
+credit_notes.csv
+credit_note_lines.csv</pre>
+tax_document_lines.csv</pre></pre>
                 <p th:text="#{database.migration.documentation.manifestDescription}">The manifest must contain exactly:</p>
                 <pre>{
   "format": "cogitosum-accounting-migration",
-  "version": 1
+  "version": 4
 }</pre>
 
                 <h3 th:text="#{database.migration.documentation.csvTitle}">CSV requirements</h3>
@@ -133,6 +212,7 @@ source_id,journal_source_id,line_number,account_source_id,debit,credit,cleared,d
                     <tr><td>vendors.csv</td><td th:text="#{database.migration.documentation.quickBooksVendors}">Vendors &gt; Vendor Center</td></tr>
                     <tr><td>invoices.csv / invoice_lines.csv</td><td th:text="#{database.migration.documentation.quickBooksInvoices}">Customers &gt; Customer Center &gt; Transactions, or Reports &gt; Customers &amp; Receivables</td></tr>
                     <tr><td>bills.csv / bill_lines.csv</td><td th:text="#{database.migration.documentation.quickBooksBills}">Vendors &gt; Vendor Center &gt; Transactions, or Reports &gt; Vendors &amp; Payables</td></tr>
+                    <tr><td>credit_notes.csv / credit_note_lines.csv</td><td th:text="#{database.migration.documentation.quickBooksCreditNotes}">Customers &gt; Customer Center &gt; Credit Memos; verify against the source invoice and A/R detail</td></tr>
                     <tr><td>journal_entries.csv / journal_lines.csv</td><td th:text="#{database.migration.documentation.quickBooksJournals}">Reports &gt; Accountant &amp; Taxes &gt; Journal or General Ledger</td></tr>
                     </tbody>
                 </table>

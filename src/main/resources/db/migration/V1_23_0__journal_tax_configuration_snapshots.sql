@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.
+-- Adds nullable tax configuration snapshots to journal lines without rewriting legacy entries.

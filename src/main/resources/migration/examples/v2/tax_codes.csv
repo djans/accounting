@@ -1,0 +1,2 @@
+source_id,code,name,sales_group_source_id,purchase_group_source_id,is_active
+code-gst,GST,Goods and services tax,group-gst,group-gst,true

@@ -149,7 +149,7 @@ public class JournalWebController {
             GeneralJournal journal = buildJournal(
                     narrative, reference, journalDate, accountIds, debits, credits,
                     partyRefs, taxItemIds, descriptions);
-            GeneralJournal saved = journalService.createJournal(journal);
+            GeneralJournal saved = journalService.createManualJournal(journal);
             ra.addFlashAttribute("flashSuccess", "Journal " + saved.getJournalNumber() + " created as DRAFT");
             return "redirect:/journals/" + saved.getId();
         } catch (IllegalArgumentException | IllegalStateException e) {
@@ -389,10 +389,10 @@ public class JournalWebController {
 
     @PostMapping("/{id}/post")
     public String post(@PathVariable Long id,
-                       @RequestParam(defaultValue = "portal") String postedBy,
+                       Authentication authentication,
                        RedirectAttributes ra) {
         try {
-            journalService.postJournal(id, postedBy);
+            journalService.postJournal(id, authenticatedActor(authentication));
             ra.addFlashAttribute("flashSuccess", "Journal posted to the General Ledger");
         } catch (Exception e) {
             ra.addFlashAttribute("flashError", "Could not post journal: " + e.getMessage());
@@ -403,6 +403,7 @@ public class JournalWebController {
     @PostMapping("/{id}/reverse")
     public String reverse(@PathVariable Long id,
                           @RequestParam String reason,
+                          Authentication authentication,
                           RedirectAttributes ra) {
         try {
             Optional<GeneralJournal> journal = journalService.getJournalById(id);
@@ -416,8 +417,13 @@ public class JournalWebController {
             if (journal.isPresent() && isPaymentReversal(journal.get())) {
                 throw new IllegalStateException(message("payments.reverse.reversalBlocked"));
             }
+            if (journal.isPresent() && !journalService.isDirectlyEntered(journal.get())) {
+                throw new IllegalStateException(
+                        "Source journals must be reversed through their source workflow");
+            }
 
-            GeneralJournal reversal = journalService.reverseJournal(id, reason);
+            GeneralJournal reversal = journalService.reverseJournal(
+                    id, reason, LocalDate.now(), authenticatedActor(authentication));
             ra.addFlashAttribute("flashSuccess",
                     "Reversal posted as " + (reversal != null ? reversal.getJournalNumber() : ""));
             return "redirect:/journals/" + (reversal != null ? reversal.getId() : id);
@@ -444,6 +450,14 @@ public class JournalWebController {
 
     private String message(String code, Object... arguments) {
         return messageSource.getMessage(code, arguments, LocaleContextHolder.getLocale());
+    }
+
+    private String authenticatedActor(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getName())) {
+            throw new IllegalStateException("An authenticated user is required");
+        }
+        return authentication.getName();
     }
 
     @PostMapping("/{id}/delete")

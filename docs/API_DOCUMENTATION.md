@@ -60,7 +60,7 @@ security model.
 | GET | `/api/payments/date-range` | Filter by date range |
 | PUT | `/api/payments/{id}/complete` | Complete a payment |
 | PUT | `/api/payments/{id}/refund` | Refund a payment |
-| DELETE | `/api/payments/{id}` | Delete a payment |
+| DELETE | `/api/payments/{id}` | Cancel a payment, retain its record, and reverse its posted journal |
 
 ### Vendors — `/api/vendors`
 
@@ -101,14 +101,92 @@ security model.
 | PUT | `/api/bill-payments/{id}/refund` | Refund a bill payment |
 | DELETE | `/api/bill-payments/{id}` | Delete a bill payment |
 
+Supplier bills accept successive partial payments. Each new payment is checked
+against the locked bill's remaining balance and an overpayment is rejected
+before a payment or journal is written. Refund and void operations reverse the
+payment journal and reduce the bill's paid total. Both customer and supplier
+payments require an active CAD bank account; a missing or invalid account is
+rejected rather than changing a subledger without a corresponding journal.
+
+### Supplier credits — `/api/supplier-credits`
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/supplier-credits` | List supplier credits for the selected company |
+| POST | `/api/supplier-credits` | Issue a source-bill-linked credit with descriptive lines and saved tax reversal |
+| GET | `/api/supplier-credits/{id}/available` | Get credit remaining after allocations and refunds |
+| POST | `/api/supplier-credits/{id}/allocations` | Allocate credit to an active bill for the same vendor |
+| POST | `/api/supplier-credits/{id}/refunds` | Record and post a cash refund against a bank account |
+
+Credit requests contain `sourceBillId`, `creditNumber`, ISO `creditDate`,
+`reason`, and `lines`; each line contains `sourceBillLineId`, `description`,
+and `netAmount`. Allocations contain `targetBillId`, `amount`, and `date`.
+Refunds contain `amount`, `date`, `bankAccountId`, `reference`, and `reason`.
+The source bill is locked during issuance. Credits are limited to its remaining
+uncredited value. Allocation is non-posting because issuance already debited
+AP; refund journals debit bank and credit AP. The credit note and refund dates,
+references, source bill, allocation target, and posted journals remain traceable.
+
+### Purchase document references and card settlements
+
+Bills, card charges, and cheques accept an optional `vendorDocumentReference`.
+It is normalized for whitespace/case and checked within the current company and
+vendor across those document types. Amount/date-only matching is deliberately
+not used as a hard duplicate block. Voided/cancelled documents are ignored so a
+corrected reissue can reuse the supplier reference.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/card-liability-settlements` | Settle an outstanding card liability from a bank account |
+
+The settlement request contains `cardAccountId`, `bankAccountId`,
+`settlementDate`, `amount`, and `statementReference`. It posts only a debit to
+the card liability and a credit to bank; it does not record another expense.
+The reference is unique per company/card account and the amount cannot exceed
+the posted outstanding liability.
+
+### Purchase orders — `/api/purchase-orders`
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/purchase-orders` | Create a company-scoped draft order with saved tax snapshots |
+| GET | `/api/purchase-orders` | List orders for the selected company |
+| GET | `/api/purchase-orders/{id}` | Get an order and its lines |
+| POST | `/api/purchase-orders/{id}/approve` | Accept an order |
+| POST | `/api/purchase-orders/{id}/cancel` | Cancel an order before receiving or billing |
+| POST | `/api/purchase-orders/{id}/receipts` | Record a partial or complete receipt |
+| POST | `/api/purchase-orders/{id}/receipts/{receiptId}/cancel` | Cancel a receipt not required by an existing bill allocation |
+| POST | `/api/purchase-orders/{id}/bill-allocations` | Match draft bill lines to received order quantities |
+
+Receipt requests identify order lines and quantities. Bill-allocation requests
+identify the bill, its lines, and the matched order-line quantities. A bill
+must belong to the order's vendor, its lines must match ordered prices and
+quantities, and its matched quantity cannot exceed received quantity. Multiple
+receipts and bills are supported; cumulative received and invoiced quantities
+and gross amounts are capped at the accepted order. Orders, receipts, and
+matching records do not post journals. Posting starts when the matched supplier
+bill is received; the bill keeps the purchase-order tax snapshots used for
+accounting. Cancelling an order with active receipts or allocations is blocked.
+
 ### Billing reports — `/api/reports`
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/reports/revenue` | Revenue report |
-| GET | `/api/reports/aging` | Receivables aging |
+| GET | `/api/reports/aging?asOf=YYYY-MM-DD` | Receivables aging as of a date |
 | GET | `/api/reports/invoice-status-summary` | Invoice status totals |
 | GET | `/api/reports/tax-summary` | Billing tax summary |
+
+Revenue and tax-summary requests require `startDate` and `endDate` in ISO date
+format, with the start on or before the end. Billing reports include issued
+invoices only; the sales-tax summary includes configured taxes outside GST,
+HST, and QST. These internal reports are not substitutes for a filed tax return.
+
+### Payables aging — `/api/purchase-reports`
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/purchase-reports/vendor-aging?asOf=YYYY-MM-DD` | Payables aging as of a date |
 
 ## Accounting
 
@@ -123,7 +201,7 @@ security model.
 | GET | `/api/chart-of-accounts/number/{accountNumber}` | Find by account number |
 | GET | `/api/chart-of-accounts/type/{type}` | Filter by account type |
 | PUT | `/api/chart-of-accounts/{id}` | Update an account |
-| DELETE | `/api/chart-of-accounts/{id}` | Delete an account |
+| DELETE | `/api/chart-of-accounts/{id}` | Deactivate an account without removing its accounting history |
 
 ### Journals — `/api/journals`
 
@@ -140,6 +218,15 @@ security model.
 | PUT | `/api/journals/{id}/post` | Post a journal |
 | PUT | `/api/journals/{id}/reverse` | Reverse a journal |
 | DELETE | `/api/journals/{id}` | Delete a journal |
+
+Journal endpoints use a DTO that exposes journal-line identifiers and account
+names without serializing JPA entity relationships. `POST /api/journals` accepts
+the narrative, date, reference and entry values; client-supplied journal IDs,
+journal numbers, statuses and posting actors are ignored. New journals always
+start as `DRAFT`. Posting and reversal record the authenticated principal, not a
+caller-supplied actor. Generic reversal is limited to directly entered journals;
+source-linked journals must use the corresponding invoice, payment, transfer,
+credit, tax or other source workflow.
 
 ### General ledger — `/api/general-ledger`
 
@@ -166,9 +253,17 @@ security model.
 | POST | `/api/fiscal-years` | Create a fiscal year |
 | GET | `/api/fiscal-years` | List fiscal years |
 | GET | `/api/fiscal-years/{id}` | Get a fiscal year |
+| GET | `/api/fiscal-years/{id}/history` | Get close/reopen audit events |
 | PUT | `/api/fiscal-years/{id}/close` | Close a fiscal year |
 | PUT | `/api/fiscal-years/{id}/reopen` | Reopen a fiscal year |
-| DELETE | `/api/fiscal-years/{id}` | Delete a fiscal year |
+| DELETE | `/api/fiscal-years/{id}` | Delete an open fiscal year |
+
+Fiscal-year creation accepts only `label`, `startDate`, and `endDate`; the
+server assigns the company, identifier, and `OPEN` status. Responses use
+cycle-safe DTOs. Closing and reopening are restricted to company administrators
+and accountants and record the authenticated actor in the fiscal-year audit
+history. Financial reports remain internal, ledger-derived reports; they are
+not agency submissions or corporate T2 returns.
 
 ## Tax
 

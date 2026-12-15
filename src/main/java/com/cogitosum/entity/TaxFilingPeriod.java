@@ -59,6 +59,9 @@ public class TaxFilingPeriod implements CompanyOwned {
     @OneToMany(mappedBy = "period", cascade = CascadeType.REMOVE, orphanRemoval = true)
     private List<TaxReturnRowSnapshot> returnRowSnapshots = new ArrayList<>();
 
+    @OneToMany(mappedBy = "period")
+    private List<TaxFilingSettlement> settlements = new ArrayList<>();
+
     @Column(length = 1000)
     private String notes;
 
@@ -111,6 +114,8 @@ public class TaxFilingPeriod implements CompanyOwned {
     public void setFilingJournal(GeneralJournal filingJournal) { this.filingJournal = filingJournal; }
     public GeneralJournal getPaymentJournal() { return paymentJournal; }
     public void setPaymentJournal(GeneralJournal paymentJournal) { this.paymentJournal = paymentJournal; }
+    public List<TaxFilingSettlement> getSettlements() { return settlements; }
+    public void setSettlements(List<TaxFilingSettlement> settlements) { this.settlements = settlements; }
     public String getNotes() { return notes; }
     public void setNotes(String notes) { this.notes = notes; }
     public LocalDateTime getCreatedAt() { return createdAt; }

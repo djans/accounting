@@ -133,6 +133,7 @@ public class CustomerService {
                     dto.setStatus(inv.getStatus() != null ? inv.getStatus().name() : null);
                     dto.setTotalAmount(inv.getTotalAmount());
                     dto.setPaidAmount(inv.getPaidAmount());
+                    dto.setOutstandingAmount(invoiceService.getOutstandingAmount(inv));
                     return dto;
                 })
                 .toList();

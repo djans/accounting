@@ -94,6 +94,15 @@ public class SecurityConfig {
                     "/payments/**", "/bills/*/pay", "/cheques/*/issue", "/cheques/*/void",
                     "/tax/periods/*/pay")
                     .hasAnyRole("ADMIN", "ACCOUNTANT", "BOOKKEEPER", "PAYMENT_OPERATOR")
+                .requestMatchers("/api/payments/**", "/api/bill-payments/**")
+                    .hasAnyRole("ADMIN", "ACCOUNTANT", "BOOKKEEPER", "PAYMENT_OPERATOR")
+                .requestMatchers(HttpMethod.POST, "/reconcile/sessions/*/reopen")
+                    .hasAnyRole("ADMIN", "ACCOUNTANT")
+                .requestMatchers(HttpMethod.POST, "/fiscal/*/close", "/fiscal/*/reopen")
+                    .hasAnyRole("ADMIN", "ACCOUNTANT")
+                .requestMatchers(HttpMethod.PUT,
+                    "/api/fiscal-years/*/close", "/api/fiscal-years/*/reopen")
+                    .hasAnyRole("ADMIN", "ACCOUNTANT")
                 .requestMatchers("/reconcile/**").hasAnyRole("ADMIN", "ACCOUNTANT", "BOOKKEEPER")
                 .requestMatchers(HttpMethod.POST, "/**").hasAnyRole("ADMIN", "ACCOUNTANT", "BOOKKEEPER")
                 .requestMatchers(HttpMethod.PUT, "/**").hasAnyRole("ADMIN", "ACCOUNTANT", "BOOKKEEPER")

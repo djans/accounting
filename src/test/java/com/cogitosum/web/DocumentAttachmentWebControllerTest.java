@@ -5,6 +5,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
+import org.springframework.context.MessageSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,7 +21,7 @@ class DocumentAttachmentWebControllerTest {
                 new DocumentAttachmentService.AttachmentDownload("invoice.pdf", "application/pdf",
                         new byte[] {'%', 'P', 'D', 'F'})));
 
-        ResponseEntity<byte[]> response = new DocumentAttachmentWebController(attachments)
+        ResponseEntity<byte[]> response = new DocumentAttachmentWebController(attachments, mock(MessageSource.class))
                 .downloadInvoice(7L, 11L);
 
         assertEquals(200, response.getStatusCode().value());

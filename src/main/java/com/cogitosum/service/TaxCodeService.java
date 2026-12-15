@@ -3,6 +3,8 @@ package com.cogitosum.service;
 import com.cogitosum.entity.TaxCode;
 import com.cogitosum.entity.TaxGroup;
 import com.cogitosum.entity.TaxItem;
+import com.cogitosum.entity.AccountCategory;
+import com.cogitosum.entity.AccountType;
 import com.cogitosum.repository.TaxCodeRepository;
 import com.cogitosum.repository.TaxGroupRepository;
 import com.cogitosum.repository.TaxItemRepository;
@@ -43,6 +45,7 @@ public class TaxCodeService {
         Long companyId = companyContext.requireCompanyId();
         item.setCompany(companyContext.requireCompany());
         resolveItemReferences(item, companyId);
+        validateItemConfiguration(item);
         return taxItemRepository.save(item);
     }
 
@@ -53,8 +56,9 @@ public class TaxCodeService {
             TaxItem c = existing.get();
             c.setCode(item.getCode());
             c.setName(item.getName());
-            c.setRate(item.getRate());
             resolveItemReferences(item, companyId);
+            validateItemConfiguration(item);
+            c.setRate(item.getRate());
             c.setAgency(item.getAgency());
             c.setPayableAccount(item.getPayableAccount());
             c.setItcAccount(item.getItcAccount());
@@ -181,6 +185,25 @@ public class TaxCodeService {
                 .orElseThrow(() -> new IllegalArgumentException("Tax agency not found")));
         item.setPayableAccount(resolveAccount(item.getPayableAccount(), companyId));
         item.setItcAccount(resolveAccount(item.getItcAccount(), companyId));
+    }
+
+    private void validateItemConfiguration(TaxItem item) {
+        if (item.getRate() == null || item.getRate().signum() < 0
+                || item.getRate().compareTo(java.math.BigDecimal.ONE) > 0) {
+            throw new IllegalArgumentException("Tax rate must be between 0 and 1");
+        }
+        validateTaxAccount(item.getPayableAccount(), AccountType.LIABILITY, "payable");
+        validateTaxAccount(item.getItcAccount(), AccountType.ASSET, "ITC");
+    }
+
+    private void validateTaxAccount(
+            com.cogitosum.entity.ChartOfAccount account, AccountType expectedType, String purpose) {
+        if (account != null && (!Boolean.TRUE.equals(account.getActive())
+                || account.getAccountType() != expectedType
+                || account.getCategory() == AccountCategory.BANK)) {
+            throw new IllegalArgumentException(
+                    "Tax " + purpose + " account must be active and have type " + expectedType);
+        }
     }
 
     private com.cogitosum.entity.ChartOfAccount resolveAccount(

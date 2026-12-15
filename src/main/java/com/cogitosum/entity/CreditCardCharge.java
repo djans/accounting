@@ -26,6 +26,9 @@ public class CreditCardCharge implements CompanyOwned {
     @Column(length = 1000)
     private String memo;
 
+    @Column(name = "vendor_document_reference", length = 120)
+    private String vendorDocumentReference;
+
     @ManyToOne(fetch = FetchType.EAGER, optional = false)
     @JoinColumn(name = "expense_account_id", nullable = false)
     private ChartOfAccount expenseAccount;
@@ -64,6 +67,11 @@ public class CreditCardCharge implements CompanyOwned {
     @JoinColumn(name = "reissue_of_id")
     private CreditCardCharge reissueOf;
 
+    @OneToMany(mappedBy = "creditCardCharge", cascade = CascadeType.ALL, orphanRemoval = true,
+            fetch = FetchType.EAGER)
+    @OrderBy("id ASC")
+    private java.util.List<TaxDocumentLine> taxLines = new java.util.ArrayList<>();
+
     @PrePersist
     protected void onCreate() {
         if (status == null) {
@@ -82,6 +90,8 @@ public class CreditCardCharge implements CompanyOwned {
     public void setChargeDate(LocalDate chargeDate) { this.chargeDate = chargeDate; }
     public String getMemo() { return memo; }
     public void setMemo(String memo) { this.memo = memo; }
+    public String getVendorDocumentReference() { return vendorDocumentReference; }
+    public void setVendorDocumentReference(String value) { vendorDocumentReference = value; }
     public ChartOfAccount getExpenseAccount() { return expenseAccount; }
     public void setExpenseAccount(ChartOfAccount expenseAccount) { this.expenseAccount = expenseAccount; }
     public ChartOfAccount getCardAccount() { return cardAccount; }
@@ -104,4 +114,11 @@ public class CreditCardCharge implements CompanyOwned {
     public void setVoidReason(String voidReason) { this.voidReason = voidReason; }
     public CreditCardCharge getReissueOf() { return reissueOf; }
     public void setReissueOf(CreditCardCharge reissueOf) { this.reissueOf = reissueOf; }
+    public java.util.List<TaxDocumentLine> getTaxLines() { return taxLines; }
+    public void setTaxLines(java.util.List<TaxDocumentLine> taxLines) {
+        this.taxLines.clear();
+        if (taxLines != null) {
+            this.taxLines.addAll(taxLines);
+        }
+    }
 }

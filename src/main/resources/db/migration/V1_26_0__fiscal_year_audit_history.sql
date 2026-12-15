@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.
+-- Adds a durable fiscal-year close/reopen audit trail and backfills existing closed years.

@@ -164,6 +164,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     gst_amount     DECIMAL(19, 2) NOT NULL,
     hst_amount     DECIMAL(19, 2) NOT NULL,
     qst_amount     DECIMAL(19, 2) NOT NULL,
+    other_tax_amount DECIMAL(19, 2) NOT NULL DEFAULT 0,
     total_amount   DECIMAL(19, 2) NOT NULL,
     paid_amount    DECIMAL(19, 2) NULL,
     opening_paid_amount DECIMAL(19, 2) NOT NULL DEFAULT 0,
@@ -185,6 +186,8 @@ CREATE TABLE IF NOT EXISTS invoices (
 CREATE TABLE IF NOT EXISTS invoice_final_pdfs (
     invoice_id BIGINT NOT NULL,
     pdf_data LONGBLOB NOT NULL,
+    pdf_sha256 CHAR(64) NULL,
+    created_by VARCHAR(255) NULL,
     created_at DATETIME(6) NOT NULL,
     PRIMARY KEY (invoice_id),
     CONSTRAINT fk_invoice_final_pdfs_invoice FOREIGN KEY (invoice_id)
@@ -218,6 +221,7 @@ CREATE TABLE IF NOT EXISTS credit_notes (
     gst_amount       DECIMAL(19, 2) NOT NULL,
     hst_amount       DECIMAL(19, 2) NOT NULL,
     qst_amount       DECIMAL(19, 2) NOT NULL,
+    other_tax_amount DECIMAL(19, 2) NOT NULL DEFAULT 0,
     total_amount     DECIMAL(19, 2) NOT NULL,
     issued_at        DATETIME(6)    NULL,
     created_at       DATETIME(6)    NOT NULL,
@@ -357,6 +361,14 @@ CREATE TABLE IF NOT EXISTS journal_entries (
     vendor_id   BIGINT         NULL,
     tax_agency_id BIGINT       NULL,
     tax_item_id BIGINT         NULL,
+    tax_rate_snapshot DECIMAL(7, 5) NULL,
+    tax_for_sales_snapshot BOOLEAN NULL,
+    tax_for_purchases_snapshot BOOLEAN NULL,
+    tax_sales_return_line_snapshot VARCHAR(20) NULL,
+    tax_purchase_return_line_snapshot VARCHAR(20) NULL,
+    tax_agency_snapshot_id BIGINT NULL,
+    tax_payable_account_snapshot_id BIGINT NULL,
+    tax_itc_account_snapshot_id BIGINT NULL,
     debit       DECIMAL(19, 2) NOT NULL,
     credit      DECIMAL(19, 2) NOT NULL,
     cleared     BOOLEAN        NOT NULL DEFAULT FALSE,
@@ -505,6 +517,25 @@ CREATE TABLE IF NOT EXISTS tax_return_row_snapshots (
         REFERENCES tax_filing_periods (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS tax_filing_settlements (
+    id                BIGINT         NOT NULL AUTO_INCREMENT,
+    company_id        BIGINT         NOT NULL,
+    period_id         BIGINT         NOT NULL,
+    type              VARCHAR(20)    NOT NULL,
+    amount            DECIMAL(19, 2) NOT NULL,
+    settlement_date   DATE           NOT NULL,
+    bank_account_id   BIGINT         NULL,
+    journal_id        BIGINT         NOT NULL,
+    posted_by         VARCHAR(255)   NOT NULL,
+    created_at        DATETIME(6)    NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_tax_filing_settlements_company_period (company_id, period_id),
+    CONSTRAINT fk_tax_filing_settlements_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_tax_filing_settlements_period FOREIGN KEY (period_id) REFERENCES tax_filing_periods (id),
+    CONSTRAINT fk_tax_filing_settlements_bank FOREIGN KEY (bank_account_id) REFERENCES chart_of_accounts (id),
+    CONSTRAINT fk_tax_filing_settlements_journal FOREIGN KEY (journal_id) REFERENCES general_journals (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 12. vendors -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS vendors (
     id              BIGINT       NOT NULL AUTO_INCREMENT,
@@ -580,6 +611,7 @@ CREATE TABLE IF NOT EXISTS bills (
     id           BIGINT         NOT NULL AUTO_INCREMENT,
     company_id   BIGINT         NOT NULL,
     bill_number  VARCHAR(255)   NOT NULL,
+    vendor_document_reference VARCHAR(120) NULL,
     vendor_id    BIGINT         NOT NULL,
     bill_date    DATE           NOT NULL,
     due_date     DATE           NOT NULL,
@@ -589,8 +621,10 @@ CREATE TABLE IF NOT EXISTS bills (
     gst_amount   DECIMAL(19, 2) NOT NULL,
     hst_amount   DECIMAL(19, 2) NOT NULL,
     qst_amount   DECIMAL(19, 2) NOT NULL,
+    other_tax_amount DECIMAL(19, 2) NOT NULL DEFAULT 0,
     total_amount DECIMAL(19, 2) NOT NULL,
     paid_amount  DECIMAL(19, 2) NULL,
+    credited_amount DECIMAL(19, 2) NOT NULL DEFAULT 0,
     notes        VARCHAR(1000)  NULL,
     cancellation_reason VARCHAR(1000) NULL,
     cancelled_at DATETIME(6)    NULL,
@@ -669,6 +703,26 @@ CREATE TABLE IF NOT EXISTS fiscal_years (
     CONSTRAINT fk_fiscal_years_company FOREIGN KEY (company_id) REFERENCES companies (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS fiscal_year_audit_events (
+    id                       BIGINT         NOT NULL AUTO_INCREMENT,
+    company_id               BIGINT         NOT NULL,
+    fiscal_year_id           BIGINT         NOT NULL,
+    event_type               VARCHAR(20)    NOT NULL,
+    event_date               DATE           NOT NULL,
+    occurred_at              DATETIME(6)    NOT NULL,
+    actor                    VARCHAR(500)   NOT NULL,
+    fiscal_year_label        VARCHAR(255)   NOT NULL,
+    fiscal_year_start_date   DATE           NOT NULL,
+    fiscal_year_end_date     DATE           NOT NULL,
+    net_income               DECIMAL(19, 2) NULL,
+    journal_number           VARCHAR(255)   NULL,
+    PRIMARY KEY (id),
+    KEY idx_fiscal_year_audit_company (company_id),
+    KEY idx_fiscal_year_audit_fiscal_year (fiscal_year_id, occurred_at),
+    CONSTRAINT fk_fiscal_year_audit_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_fiscal_year_audit_year FOREIGN KEY (fiscal_year_id) REFERENCES fiscal_years (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 17. bank reconciliation -------------------------------------------------
 -- Imported source rows are retained as company-owned records.  The unique
 -- row hash prevents a statement row from being imported twice for an account.
@@ -682,6 +736,11 @@ CREATE TABLE IF NOT EXISTS bank_reconciliation_sessions (
     ending_balance    DECIMAL(19, 2) NOT NULL,
     register_balance  DECIMAL(19, 2) NULL,
     report_lines_captured BOOLEAN NOT NULL DEFAULT FALSE,
+    status            VARCHAR(16)    NOT NULL DEFAULT 'COMPLETED',
+    reopen_state_captured BOOLEAN NOT NULL DEFAULT FALSE,
+    reopened_at       DATETIME(6)    NULL,
+    reopened_by       VARCHAR(255)   NULL,
+    reopen_reason     VARCHAR(500)   NULL,
     completed_at      DATETIME(6)    NOT NULL,
     PRIMARY KEY (id),
     KEY idx_bank_reconciliation_sessions_company_account (company_id, bank_account_id),
@@ -700,8 +759,18 @@ CREATE TABLE IF NOT EXISTS bank_reconciliation_report_lines (
     name             VARCHAR(255)   NULL,
     description      VARCHAR(500)   NULL,
     amount           DECIMAL(19, 2) NOT NULL,
+    statement_transaction_id BIGINT NULL,
+    statement_transaction_date DATE NULL,
+    statement_description VARCHAR(1000) NULL,
+    statement_reference VARCHAR(500) NULL,
+    statement_fit_id VARCHAR(255) NULL,
+    statement_source_hash VARCHAR(64) NULL,
+    statement_amount DECIMAL(19, 2) NULL,
+    source_document_type VARCHAR(32) NULL,
+    source_document_id BIGINT NULL,
+    source_status_before VARCHAR(32) NULL,
     PRIMARY KEY (id),
-    UNIQUE KEY uk_bank_reconciliation_report_journal_entry (journal_entry_id),
+    UNIQUE KEY uk_bank_reconciliation_report_journal_entry (session_id, journal_entry_id),
     KEY idx_bank_reconciliation_report_session (session_id),
     CONSTRAINT fk_bank_reconciliation_report_session FOREIGN KEY (session_id)
         REFERENCES bank_reconciliation_sessions (id) ON DELETE CASCADE
@@ -738,6 +807,7 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
     category_reviewed         BOOLEAN        NOT NULL DEFAULT FALSE,
     reconciled                BOOLEAN        NOT NULL DEFAULT FALSE,
     reconciliation_session_id BIGINT         NULL,
+    matched_journal_entry_id  BIGINT         NULL,
     created_at                DATETIME(6)    NOT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uk_bank_transactions_company_account_row (company_id, bank_account_id, source_row_hash),
@@ -745,12 +815,15 @@ CREATE TABLE IF NOT EXISTS bank_transactions (
     KEY idx_bank_transactions_source_hash (company_id, bank_account_id, source_hash),
     KEY idx_bank_transactions_session (reconciliation_session_id),
     KEY idx_bank_transactions_suggested_category (company_id, suggested_category_id),
+    UNIQUE KEY uk_bank_transactions_matched_journal_entry (matched_journal_entry_id),
     CONSTRAINT fk_bank_transactions_company FOREIGN KEY (company_id) REFERENCES companies (id),
     CONSTRAINT fk_bank_transactions_account FOREIGN KEY (bank_account_id) REFERENCES chart_of_accounts (id),
     CONSTRAINT fk_bank_transactions_suggested_category FOREIGN KEY (suggested_category_id) REFERENCES chart_of_accounts (id),
     CONSTRAINT fk_bank_transactions_categorization_rule FOREIGN KEY (categorization_rule_id) REFERENCES bank_categorization_rules (id),
     CONSTRAINT fk_bank_transactions_session FOREIGN KEY (reconciliation_session_id)
-        REFERENCES bank_reconciliation_sessions (id)
+        REFERENCES bank_reconciliation_sessions (id),
+    CONSTRAINT fk_bank_transactions_matched_entry FOREIGN KEY (matched_journal_entry_id)
+        REFERENCES journal_entries (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =========================================================================
@@ -770,12 +843,260 @@ PREPARE stmt FROM @dropdown_query;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
+CREATE TABLE IF NOT EXISTS migration_import_previews (
+    token_hash         CHAR(64)    NOT NULL,
+    requested_by       VARCHAR(255) NOT NULL,
+    company_id         BIGINT      NOT NULL,
+    expires_at_epoch   BIGINT      NOT NULL,
+    encrypted_package  LONGBLOB    NOT NULL,
+    PRIMARY KEY (token_hash),
+    KEY idx_migration_previews_expiry (expires_at_epoch)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    vendor_id BIGINT NOT NULL,
+    order_number VARCHAR(100) NOT NULL,
+    order_date DATE NOT NULL,
+    tax_regime VARCHAR(30) NOT NULL,
+    status VARCHAR(24) NOT NULL,
+    subtotal DECIMAL(19,2) NOT NULL,
+    total_tax DECIMAL(19,2) NOT NULL,
+    total_amount DECIMAL(19,2) NOT NULL,
+    notes VARCHAR(1000) NULL,
+    cancelled_at DATETIME(6) NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_purchase_orders_company_number (company_id, order_number),
+    KEY idx_purchase_orders_company_date (company_id, order_date),
+    CONSTRAINT fk_purchase_orders_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_purchase_orders_vendor FOREIGN KEY (vendor_id) REFERENCES vendors (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS purchase_order_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    purchase_order_id BIGINT NOT NULL,
+    expense_account_id BIGINT NULL,
+    line_number INTEGER NOT NULL,
+    description VARCHAR(500) NOT NULL,
+    quantity DECIMAL(19,2) NOT NULL,
+    unit_price DECIMAL(19,2) NOT NULL,
+    line_total DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_purchase_order_lines_order FOREIGN KEY (purchase_order_id)
+        REFERENCES purchase_orders (id) ON DELETE CASCADE,
+    CONSTRAINT fk_purchase_order_lines_account FOREIGN KEY (expense_account_id)
+        REFERENCES chart_of_accounts (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS purchase_order_tax_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    purchase_order_line_id BIGINT NOT NULL,
+    tax_item_id BIGINT NULL,
+    tax_item_code VARCHAR(40) NOT NULL,
+    tax_item_name VARCHAR(255) NOT NULL,
+    tax_rate DECIMAL(7,5) NOT NULL,
+    agency_code VARCHAR(40) NOT NULL,
+    agency_name VARCHAR(255) NOT NULL,
+    payable_account_number VARCHAR(40) NULL,
+    itc_account_number VARCHAR(40) NULL,
+    purchase_return_line VARCHAR(20) NULL,
+    taxable_base DECIMAL(19,2) NOT NULL,
+    tax_amount DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_purchase_order_tax_line_code (purchase_order_line_id, tax_item_code),
+    CONSTRAINT fk_purchase_order_tax_lines_order_line FOREIGN KEY (purchase_order_line_id)
+        REFERENCES purchase_order_lines (id) ON DELETE CASCADE,
+    CONSTRAINT fk_purchase_order_tax_lines_tax_item FOREIGN KEY (tax_item_id) REFERENCES tax_items (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS purchase_order_receipts (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    purchase_order_id BIGINT NOT NULL,
+    receipt_date DATE NOT NULL,
+    reference VARCHAR(120) NULL,
+    status VARCHAR(16) NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_purchase_order_receipts_order (company_id, purchase_order_id),
+    CONSTRAINT fk_purchase_order_receipts_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_purchase_order_receipts_order FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS purchase_order_receipt_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    receipt_id BIGINT NOT NULL,
+    purchase_order_line_id BIGINT NOT NULL,
+    quantity DECIMAL(19,2) NOT NULL,
+    received_amount DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_purchase_order_receipt_lines_receipt FOREIGN KEY (receipt_id)
+        REFERENCES purchase_order_receipts (id) ON DELETE CASCADE,
+    CONSTRAINT fk_purchase_order_receipt_lines_order_line FOREIGN KEY (purchase_order_line_id)
+        REFERENCES purchase_order_lines (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS purchase_order_bill_allocations (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    purchase_order_id BIGINT NOT NULL,
+    purchase_order_line_id BIGINT NOT NULL,
+    bill_id BIGINT NOT NULL,
+    bill_line_item_id BIGINT NOT NULL,
+    quantity DECIMAL(19,2) NOT NULL,
+    net_amount DECIMAL(19,2) NOT NULL,
+    tax_amount DECIMAL(19,2) NOT NULL,
+    total_amount DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_purchase_order_allocations_order (company_id, purchase_order_id),
+    CONSTRAINT fk_purchase_order_allocations_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_purchase_order_allocations_order FOREIGN KEY (purchase_order_id) REFERENCES purchase_orders (id),
+    CONSTRAINT fk_purchase_order_allocations_order_line FOREIGN KEY (purchase_order_line_id)
+        REFERENCES purchase_order_lines (id),
+    CONSTRAINT fk_purchase_order_allocations_bill FOREIGN KEY (bill_id) REFERENCES bills (id),
+    CONSTRAINT fk_purchase_order_allocations_bill_line FOREIGN KEY (bill_line_item_id)
+        REFERENCES bill_line_items (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS supplier_credit_notes (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    source_bill_id BIGINT NOT NULL,
+    credit_number VARCHAR(100) NOT NULL,
+    credit_date DATE NOT NULL,
+    reason VARCHAR(1000) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    subtotal DECIMAL(19,2) NOT NULL,
+    total_tax DECIMAL(19,2) NOT NULL,
+    total_amount DECIMAL(19,2) NOT NULL,
+    issued_at DATETIME(6) NULL,
+    journal_id BIGINT NULL,
+    created_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_supplier_credit_company_number UNIQUE (company_id, credit_number),
+    CONSTRAINT fk_supplier_credit_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_supplier_credit_source_bill FOREIGN KEY (source_bill_id) REFERENCES bills (id),
+    KEY idx_supplier_credit_source_bill (company_id, source_bill_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS supplier_credit_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    credit_note_id BIGINT NOT NULL,
+    source_bill_line_id BIGINT NOT NULL,
+    line_number INTEGER NOT NULL,
+    description VARCHAR(500) NOT NULL,
+    net_amount DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_supplier_credit_lines_note FOREIGN KEY (credit_note_id)
+        REFERENCES supplier_credit_notes (id) ON DELETE CASCADE,
+    CONSTRAINT fk_supplier_credit_lines_source FOREIGN KEY (source_bill_line_id)
+        REFERENCES bill_line_items (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS supplier_credit_tax_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    credit_note_id BIGINT NOT NULL,
+    tax_item_id BIGINT NULL,
+    tax_item_code VARCHAR(40) NOT NULL,
+    tax_item_name VARCHAR(255) NOT NULL,
+    tax_rate DECIMAL(7,5) NOT NULL,
+    agency_code VARCHAR(40) NOT NULL,
+    agency_name VARCHAR(255) NOT NULL,
+    payable_account_number VARCHAR(40) NULL,
+    itc_account_number VARCHAR(40) NULL,
+    purchase_return_line VARCHAR(20) NULL,
+    taxable_base DECIMAL(19,2) NOT NULL,
+    tax_amount DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_supplier_credit_tax_code UNIQUE (credit_note_id, tax_item_code),
+    CONSTRAINT fk_supplier_credit_tax_note FOREIGN KEY (credit_note_id)
+        REFERENCES supplier_credit_notes (id) ON DELETE CASCADE,
+    CONSTRAINT fk_supplier_credit_tax_item FOREIGN KEY (tax_item_id) REFERENCES tax_items (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS supplier_credit_allocations (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    credit_note_id BIGINT NOT NULL,
+    target_bill_id BIGINT NOT NULL,
+    amount DECIMAL(19,2) NOT NULL,
+    allocation_date DATE NOT NULL,
+    created_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT fk_supplier_credit_alloc_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_supplier_credit_alloc_note FOREIGN KEY (credit_note_id)
+        REFERENCES supplier_credit_notes (id),
+    CONSTRAINT fk_supplier_credit_alloc_bill FOREIGN KEY (target_bill_id) REFERENCES bills (id),
+    KEY idx_supplier_credit_alloc_bill (company_id, target_bill_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS supplier_credit_refunds (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    credit_note_id BIGINT NOT NULL,
+    bank_account_id BIGINT NOT NULL,
+    amount DECIMAL(19,2) NOT NULL,
+    refund_date DATE NOT NULL,
+    reference VARCHAR(255) NULL,
+    reason VARCHAR(1000) NOT NULL,
+    journal_id BIGINT NULL,
+    created_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uk_supplier_credit_refund_reference UNIQUE (company_id, reference),
+    CONSTRAINT fk_supplier_credit_refund_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_supplier_credit_refund_note FOREIGN KEY (credit_note_id)
+        REFERENCES supplier_credit_notes (id),
+    CONSTRAINT fk_supplier_credit_refund_bank FOREIGN KEY (bank_account_id)
+        REFERENCES chart_of_accounts (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sales_quotes (
+    id BIGINT NOT NULL AUTO_INCREMENT, company_id BIGINT NOT NULL, customer_id BIGINT NOT NULL,
+    quote_number VARCHAR(80) NOT NULL, quote_date DATE NOT NULL, valid_until DATE NOT NULL,
+    payment_terms_days INT NOT NULL DEFAULT 30, status VARCHAR(20) NOT NULL, tax_regime VARCHAR(30) NULL,
+    subtotal DECIMAL(19,2) NOT NULL DEFAULT 0, gst_amount DECIMAL(19,2) NOT NULL DEFAULT 0,
+    hst_amount DECIMAL(19,2) NOT NULL DEFAULT 0, qst_amount DECIMAL(19,2) NOT NULL DEFAULT 0,
+    other_tax_amount DECIMAL(19,2) NOT NULL DEFAULT 0, total_amount DECIMAL(19,2) NOT NULL DEFAULT 0,
+    notes VARCHAR(1000) NULL, converted_invoice_id BIGINT NULL,
+    created_at DATETIME(6) NOT NULL, updated_at DATETIME(6) NOT NULL,
+    PRIMARY KEY (id), UNIQUE KEY uk_sales_quotes_company_number (company_id, quote_number),
+    UNIQUE KEY uk_sales_quotes_converted_invoice (converted_invoice_id),
+    KEY idx_sales_quotes_company_date (company_id, quote_date),
+    CONSTRAINT fk_sales_quotes_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_sales_quotes_customer FOREIGN KEY (customer_id) REFERENCES customers (id),
+    CONSTRAINT fk_sales_quotes_invoice FOREIGN KEY (converted_invoice_id) REFERENCES invoices (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sales_quote_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT, quote_id BIGINT NOT NULL, line_number INT NOT NULL,
+    description VARCHAR(1000) NOT NULL, quantity DECIMAL(19,2) NOT NULL, unit_price DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id), KEY idx_sales_quote_lines_quote (quote_id),
+    CONSTRAINT fk_sales_quote_lines_quote FOREIGN KEY (quote_id) REFERENCES sales_quotes (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sales_quote_tax_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT, quote_id BIGINT NOT NULL, tax_item_id BIGINT NULL,
+    tax_item_code VARCHAR(40) NOT NULL, tax_item_name VARCHAR(255) NOT NULL, tax_rate DECIMAL(7,5) NOT NULL,
+    agency_code VARCHAR(40) NOT NULL, agency_name VARCHAR(255) NOT NULL,
+    payable_account_number VARCHAR(40) NULL, itc_account_number VARCHAR(40) NULL,
+    sales_return_line VARCHAR(20) NULL, purchase_return_line VARCHAR(20) NULL,
+    taxable_base DECIMAL(19,2) NOT NULL, tax_amount DECIMAL(19,2) NOT NULL,
+    PRIMARY KEY (id), UNIQUE KEY uk_sales_quote_tax_item (quote_id, tax_item_code),
+    KEY idx_sales_quote_tax_lines_quote (quote_id),
+    CONSTRAINT fk_sales_quote_tax_lines_quote FOREIGN KEY (quote_id) REFERENCES sales_quotes (id) ON DELETE CASCADE,
+    CONSTRAINT fk_sales_quote_tax_lines_item FOREIGN KEY (tax_item_id) REFERENCES tax_items (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Chart-of-account attributes used by company-scoped bank reconciliation
 -- were added after the original table definition.  Each update only adds a
 -- missing nullable column, preserving existing charts and their data.
 SET @account_column_sql = (SELECT IF(
     (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'chart_of_accounts' AND COLUMN_NAME = 'category') > 0,
     'SELECT 1', 'ALTER TABLE chart_of_accounts ADD COLUMN category VARCHAR(40) NULL'));
+PREPARE stmt FROM @account_column_sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+SET @account_column_sql = (SELECT IF(
+    (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'chart_of_accounts' AND COLUMN_NAME = 'bank_statement_account_id_hash') > 0,
+    'SELECT 1', 'ALTER TABLE chart_of_accounts ADD COLUMN bank_statement_account_id_hash VARCHAR(64) NULL'));
 PREPARE stmt FROM @account_column_sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @account_column_sql = (SELECT IF(
     (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'chart_of_accounts' AND COLUMN_NAME = 'parent_account_id') > 0,
@@ -800,6 +1121,7 @@ CREATE TABLE IF NOT EXISTS written_cheques (
     id BIGINT NOT NULL AUTO_INCREMENT,
     company_id BIGINT NOT NULL,
     cheque_number VARCHAR(255) NOT NULL,
+    vendor_document_reference VARCHAR(120) NULL,
     cheque_date DATE NOT NULL,
     vendor_id BIGINT NOT NULL,
     bank_account_id BIGINT NOT NULL,
@@ -878,6 +1200,7 @@ CREATE TABLE IF NOT EXISTS credit_card_charges (
     vendor_id BIGINT NOT NULL,
     charge_date DATE NOT NULL,
     memo VARCHAR(1000) NULL,
+    vendor_document_reference VARCHAR(120) NULL,
     expense_account_id BIGINT NOT NULL,
     card_account_id BIGINT NOT NULL,
     total_amount DECIMAL(19, 2) NOT NULL,
@@ -897,6 +1220,63 @@ CREATE TABLE IF NOT EXISTS credit_card_charges (
     CONSTRAINT fk_credit_card_charges_card FOREIGN KEY (card_account_id) REFERENCES chart_of_accounts (id),
     CONSTRAINT fk_credit_card_charges_journal FOREIGN KEY (journal_id) REFERENCES general_journals (id),
     CONSTRAINT fk_credit_card_charges_reissue FOREIGN KEY (reissue_of_id) REFERENCES credit_card_charges (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS card_liability_settlements (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    card_account_id BIGINT NOT NULL,
+    bank_account_id BIGINT NOT NULL,
+    settlement_date DATE NOT NULL,
+    amount DECIMAL(19,2) NOT NULL,
+    statement_reference VARCHAR(120) NOT NULL,
+    journal_id BIGINT NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_card_settlements_company_card_reference (company_id, card_account_id, statement_reference),
+    UNIQUE KEY uk_card_settlements_journal (journal_id),
+    KEY idx_card_settlements_company_date (company_id, settlement_date),
+    CONSTRAINT fk_card_settlements_company FOREIGN KEY (company_id) REFERENCES companies (id),
+    CONSTRAINT fk_card_settlements_card FOREIGN KEY (card_account_id) REFERENCES chart_of_accounts (id),
+    CONSTRAINT fk_card_settlements_bank FOREIGN KEY (bank_account_id) REFERENCES chart_of_accounts (id),
+    CONSTRAINT fk_card_settlements_journal FOREIGN KEY (journal_id) REFERENCES general_journals (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS tax_document_lines (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    company_id BIGINT NOT NULL,
+    invoice_id BIGINT NULL,
+    bill_id BIGINT NULL,
+    credit_note_id BIGINT NULL,
+    credit_card_charge_id BIGINT NULL,
+    cheque_expense_id BIGINT NULL,
+    tax_item_id BIGINT NULL,
+    tax_item_code VARCHAR(40) NOT NULL,
+    tax_item_name VARCHAR(255) NOT NULL,
+    tax_rate DECIMAL(7, 5) NOT NULL,
+    agency_code VARCHAR(40) NOT NULL,
+    agency_name VARCHAR(255) NOT NULL,
+    payable_account_number VARCHAR(40) NULL,
+    itc_account_number VARCHAR(40) NULL,
+    sales_return_line VARCHAR(20) NULL,
+    purchase_return_line VARCHAR(20) NULL,
+    sales_tax BIT(1) NOT NULL,
+    taxable_base DECIMAL(19, 2) NOT NULL,
+    tax_amount DECIMAL(19, 2) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_tax_document_invoice_item (invoice_id, tax_item_code),
+    UNIQUE KEY uk_tax_document_bill_item (bill_id, tax_item_code),
+    UNIQUE KEY uk_tax_document_credit_note_item (credit_note_id, tax_item_code),
+    UNIQUE KEY uk_tax_document_card_charge_item (credit_card_charge_id, tax_item_code),
+    UNIQUE KEY uk_tax_document_cheque_expense_item (cheque_expense_id, tax_item_code),
+    KEY idx_tax_document_lines_company_agency (company_id, agency_code),
+    CONSTRAINT fk_tax_document_lines_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE CASCADE,
+    CONSTRAINT fk_tax_document_lines_invoice FOREIGN KEY (invoice_id) REFERENCES invoices (id) ON DELETE CASCADE,
+    CONSTRAINT fk_tax_document_lines_bill FOREIGN KEY (bill_id) REFERENCES bills (id) ON DELETE CASCADE,
+    CONSTRAINT fk_tax_document_lines_credit_note FOREIGN KEY (credit_note_id) REFERENCES credit_notes (id) ON DELETE CASCADE,
+    CONSTRAINT fk_tax_document_lines_card_charge FOREIGN KEY (credit_card_charge_id) REFERENCES credit_card_charges (id) ON DELETE CASCADE,
+    CONSTRAINT fk_tax_document_lines_cheque_expense FOREIGN KEY (cheque_expense_id) REFERENCES cheque_expenses (id) ON DELETE CASCADE,
+    CONSTRAINT fk_tax_document_lines_tax_item FOREIGN KEY (tax_item_id) REFERENCES tax_items (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET @card_charge_status_sql = (SELECT IF(
@@ -1057,6 +1437,7 @@ CREATE TABLE IF NOT EXISTS document_attachments (
     filename       VARCHAR(255)  NOT NULL,
     content_type   VARCHAR(100)  NOT NULL,
     content_length BIGINT        NOT NULL,
+    content_sha256 CHAR(64)      NULL,
     created_at     DATETIME(6)   NOT NULL,
     PRIMARY KEY (id),
     KEY idx_document_attachments_company (company_id),
@@ -1077,6 +1458,28 @@ CREATE TABLE IF NOT EXISTS document_attachment_contents (
     PRIMARY KEY (attachment_id),
     CONSTRAINT fk_document_attachment_contents_attachment FOREIGN KEY (attachment_id)
         REFERENCES document_attachments (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS document_audit_events (
+    id             BIGINT        NOT NULL AUTO_INCREMENT,
+    company_id     BIGINT        NOT NULL,
+    event_type     VARCHAR(40)   NOT NULL,
+    target_type    VARCHAR(32)   NOT NULL,
+    target_id      BIGINT        NULL,
+    invoice_id     BIGINT        NULL,
+    bill_id        BIGINT        NULL,
+    filename       VARCHAR(255)  NULL,
+    content_type   VARCHAR(100)  NULL,
+    content_length BIGINT        NULL,
+    content_sha256 CHAR(64)      NULL,
+    occurred_at    DATETIME(6)   NOT NULL,
+    actor          VARCHAR(255)  NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_document_audit_company_time (company_id, occurred_at),
+    KEY idx_document_audit_invoice_time (company_id, invoice_id, occurred_at),
+    KEY idx_document_audit_bill_time (company_id, bill_id, occurred_at),
+    CONSTRAINT fk_document_audit_company FOREIGN KEY (company_id)
+        REFERENCES companies (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Existing installations are upgraded non-destructively.  Company columns

@@ -79,6 +79,17 @@ class TransferLifecycleServiceTest {
     }
 
     @Test
+    void saveDraftRejectsActiveButNonBankAccounts() {
+        to.setCategory(AccountCategory.EQUITY);
+        to.setAccountType(AccountType.EQUITY);
+
+        assertThrows(IllegalArgumentException.class, () -> service.saveDraft(
+                2L, 3L, new BigDecimal("25.00"), LocalDate.of(2026, 9, 30), "Wrong account"));
+
+        verify(transfers, never()).save(any(Transfer.class));
+    }
+
+    @Test
     void getAllTransfersUsesNewestDateFirstRepositoryOrder() {
         List<Transfer> ordered = List.of(transfer(TransferStatus.POSTED));
         when(transfers.findAllByCompanyIdOrderByTransferDateDescIdDesc(1L)).thenReturn(ordered);
@@ -186,6 +197,7 @@ class TransferLifecycleServiceTest {
         account.setId(id);
         account.setAccountNumber(number);
         account.setAccountType(AccountType.ASSET);
+        account.setCategory(AccountCategory.BANK);
         account.setActive(true);
         return account;
     }

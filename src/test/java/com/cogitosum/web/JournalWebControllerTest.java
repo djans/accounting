@@ -370,12 +370,12 @@ class JournalWebControllerTest {
         when(paymentService.refundPayment(7L, "Duplicate receipt")).thenReturn(payment);
 
         RedirectAttributesModelMap attributes = new RedirectAttributesModelMap();
-        String view = controller.reverse(33L, "Duplicate receipt", attributes);
+        String view = controller.reverse(33L, "Duplicate receipt", authenticatedAs("admin@example.test"), attributes);
 
         assertEquals("redirect:/invoices/10", view);
         assertEquals("Payment TXN-7 reversed", attributes.getFlashAttributes().get("flashSuccess"));
         verify(paymentService).refundPayment(7L, "Duplicate receipt");
-        verify(journalService, never()).reverseJournal(anyLong(), anyString());
+        verify(journalService, never()).reverseJournal(anyLong(), anyString(), any(LocalDate.class), anyString());
     }
 
     @Test
@@ -384,13 +384,70 @@ class JournalWebControllerTest {
         when(journalService.getJournalByNumber("JL-7")).thenReturn(Optional.of(journal("PAYMENT-7")));
 
         RedirectAttributesModelMap attributes = new RedirectAttributesModelMap();
-        String view = controller.reverse(34L, "Undo reversal", attributes);
+        String view = controller.reverse(34L, "Undo reversal", authenticatedAs("admin@example.test"), attributes);
 
         assertEquals("redirect:/journals/34", view);
         assertEquals("Could not reverse: A payment reversal cannot be reversed directly",
                 attributes.getFlashAttributes().get("flashError"));
         verifyNoInteractions(paymentService);
-        verify(journalService, never()).reverseJournal(anyLong(), anyString());
+        verify(journalService, never()).reverseJournal(anyLong(), anyString(), any(LocalDate.class), anyString());
+    }
+
+    @Test
+    void genericScreenReversalRefusesAllDocumentLinkedJournals() {
+        Authentication authentication = authenticatedAs("admin@example.test");
+        for (String reference : List.of(
+                "INVOICE-12",
+                "CREDIT-NOTE-13",
+                "TRANSFER-14",
+                "CARD-CHARGE-15",
+                "CARD-SETTLEMENT-16",
+                "TAX-FILING-17",
+                "SUPPLIER-CREDIT-18")) {
+            GeneralJournal source = journal(reference);
+            when(journalService.getJournalById(90L)).thenReturn(Optional.of(source));
+            when(journalService.isDirectlyEntered(source)).thenReturn(false);
+            RedirectAttributesModelMap attributes = new RedirectAttributesModelMap();
+
+            String view = controller.reverse(90L, "Correction", authentication, attributes);
+
+            assertEquals("redirect:/journals/90", view, reference);
+            assertEquals("Could not reverse: Source journals must be reversed through their source workflow",
+                    attributes.getFlashAttributes().get("flashError"), reference);
+        }
+        verify(journalService, never()).reverseJournal(anyLong(), anyString(), any(LocalDate.class), anyString());
+    }
+
+    @Test
+    void manualScreenReversalRecordsTheAuthenticatedActor() {
+        GeneralJournal source = journal("MANUAL-90");
+        GeneralJournal reversal = new GeneralJournal();
+        reversal.setId(91L);
+        when(journalService.getJournalById(90L)).thenReturn(Optional.of(source));
+        when(journalService.isDirectlyEntered(source)).thenReturn(true);
+        when(journalService.reverseJournal(eq(90L), eq("Correction"), any(LocalDate.class),
+                eq("accountant@example.test"))).thenReturn(reversal);
+        RedirectAttributesModelMap attributes = new RedirectAttributesModelMap();
+
+        String view = controller.reverse(
+                90L, "Correction", authenticatedAs("accountant@example.test"), attributes);
+
+        assertEquals("redirect:/journals/91", view);
+        verify(journalService).reverseJournal(eq(90L), eq("Correction"), any(LocalDate.class),
+                eq("accountant@example.test"));
+    }
+
+    @Test
+    void postingFromTheScreenRecordsTheAuthenticatedActor() {
+        GeneralJournal posted = new GeneralJournal();
+        posted.setId(401L);
+        when(journalService.postJournal(401L, "accountant@example.test")).thenReturn(posted);
+        RedirectAttributesModelMap attributes = new RedirectAttributesModelMap();
+
+        String view = controller.post(401L, authenticatedAs("accountant@example.test"), attributes);
+
+        assertEquals("redirect:/journals/401", view);
+        verify(journalService).postJournal(401L, "accountant@example.test");
     }
 
     @Test
@@ -408,7 +465,7 @@ class JournalWebControllerTest {
         TaxItem taxItem = new TaxItem();
         taxItem.setId(301L);
         when(taxCodeService.getItemById(301L)).thenReturn(Optional.of(taxItem));
-        when(journalService.createJournal(any(GeneralJournal.class))).thenAnswer(invocation -> {
+        when(journalService.createManualJournal(any(GeneralJournal.class))).thenAnswer(invocation -> {
             GeneralJournal journal = invocation.getArgument(0);
             journal.setId(401L);
             journal.setJournalNumber("JL-401");
@@ -429,7 +486,7 @@ class JournalWebControllerTest {
         assertEquals("redirect:/journals/401", view);
         org.mockito.ArgumentCaptor<GeneralJournal> journalCaptor =
                 org.mockito.ArgumentCaptor.forClass(GeneralJournal.class);
-        verify(journalService).createJournal(journalCaptor.capture());
+        verify(journalService).createManualJournal(journalCaptor.capture());
         assertEquals(LocalDate.of(2026, 10, 2), journalCaptor.getValue().getJournalDate());
         JournalEntry firstEntry = journalCaptor.getValue().getEntries().get(0);
         assertEquals(customer, firstEntry.getCustomer());
@@ -443,5 +500,12 @@ class JournalWebControllerTest {
         GeneralJournal journal = new GeneralJournal();
         journal.setReference(reference);
         return journal;
+    }
+
+    private Authentication authenticatedAs(String name) {
+        Authentication authentication = mock(Authentication.class);
+        when(authentication.isAuthenticated()).thenReturn(true);
+        when(authentication.getName()).thenReturn(name);
+        return authentication;
     }
 }

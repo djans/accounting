@@ -3,6 +3,8 @@ package com.cogitosum.service;
 import com.cogitosum.entity.TaxGroup;
 import com.cogitosum.entity.TaxItem;
 import com.cogitosum.entity.TaxAgency;
+import com.cogitosum.entity.AccountType;
+import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.repository.ChartOfAccountRepository;
 import com.cogitosum.repository.TaxAgencyRepository;
 import com.cogitosum.repository.TaxCodeRepository;
@@ -20,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -92,6 +95,50 @@ class TaxCodeServiceTest {
         assertEquals("103", updated.getSalesReturnLine());
         assertEquals("106", updated.getPurchaseReturnLine());
         verify(taxItems).save(existing);
+    }
+
+    @Test
+    void rejectsTaxRatesAboveOneBeforeSaving() {
+        com.cogitosum.entity.Company company = new com.cogitosum.entity.Company();
+        company.setId(1L);
+        when(companyContext.requireCompany()).thenReturn(company);
+        TaxAgency agency = new TaxAgency();
+        agency.setId(5L);
+        when(taxAgencies.findByIdAndCompanyId(5L, 1L)).thenReturn(Optional.of(agency));
+        TaxItem submitted = configuredTaxItem(agency);
+        submitted.setRate(new java.math.BigDecimal("1.01"));
+
+        assertThrows(IllegalArgumentException.class, () -> service.createItem(submitted));
+    }
+
+    @Test
+    void rejectsWrongCategoryTaxAccountsBeforeSaving() {
+        com.cogitosum.entity.Company company = new com.cogitosum.entity.Company();
+        company.setId(1L);
+        when(companyContext.requireCompany()).thenReturn(company);
+        TaxAgency agency = new TaxAgency();
+        agency.setId(5L);
+        when(taxAgencies.findByIdAndCompanyId(5L, 1L)).thenReturn(Optional.of(agency));
+        ChartOfAccount payable = new ChartOfAccount();
+        payable.setId(15L);
+        payable.setAccountType(AccountType.ASSET);
+        payable.setActive(true);
+        when(accounts.findByIdAndCompanyId(15L, 1L)).thenReturn(Optional.of(payable));
+        TaxItem submitted = configuredTaxItem(agency);
+        submitted.setPayableAccount(payable);
+
+        assertThrows(IllegalArgumentException.class, () -> service.createItem(submitted));
+    }
+
+    private TaxItem configuredTaxItem(TaxAgency agency) {
+        TaxItem item = new TaxItem();
+        item.setCode("GST");
+        item.setName("GST");
+        item.setRate(new java.math.BigDecimal("0.05000"));
+        item.setAgency(agency);
+        item.setForSales(true);
+        item.setForPurchases(true);
+        return item;
     }
 
     private TaxItem taxItem(Long id) {

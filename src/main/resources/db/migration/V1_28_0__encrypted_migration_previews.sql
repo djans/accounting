@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.
+-- Adds short-lived storage for encrypted, one-time initial-migration previews.

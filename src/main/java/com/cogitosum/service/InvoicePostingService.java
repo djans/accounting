@@ -43,6 +43,7 @@ public class InvoicePostingService {
     @Transactional
     public void postInvoice(Invoice invoice) {
         if (invoice.getStatus() == InvoiceStatus.CANCELLED) return;
+        if (invoice.getId() != null && hasPostedJournal(invoice)) return;
 
         GeneralJournal jl = buildInvoiceJournal(invoice);
         if (jl == null) return;
@@ -94,17 +95,32 @@ public class InvoicePostingService {
         entries.add(entry(ar, total, BigDecimal.ZERO, "A/R for invoice " + invoice.getInvoiceNumber(), line++));
         entries.add(entry(sales, BigDecimal.ZERO, invoice.getSubtotal(), "Sales revenue", line++));
 
-        BigDecimal gst = invoice.getGstAmount() == null ? BigDecimal.ZERO : invoice.getGstAmount();
-        if (gst.compareTo(BigDecimal.ZERO) > 0) {
-            entries.add(entry(lookup(TPS_PAYABLE), BigDecimal.ZERO, gst, "TPS/GST collected", line++));
-        }
-        BigDecimal qst = invoice.getQstAmount() == null ? BigDecimal.ZERO : invoice.getQstAmount();
-        if (qst.compareTo(BigDecimal.ZERO) > 0) {
-            entries.add(entry(lookup(TVQ_PAYABLE), BigDecimal.ZERO, qst, "TVQ/QST collected", line++));
-        }
-        BigDecimal hst = invoice.getHstAmount() == null ? BigDecimal.ZERO : invoice.getHstAmount();
-        if (hst.compareTo(BigDecimal.ZERO) > 0) {
-            entries.add(entry(lookup(HST_PAYABLE), BigDecimal.ZERO, hst, "HST collected", line++));
+        if (invoice.getTaxLines() != null && !invoice.getTaxLines().isEmpty()) {
+            for (TaxDocumentLine taxLine : invoice.getTaxLines()) {
+                if (taxLine.getTaxAmount().signum() == 0) continue;
+                String accountNumber = taxLine.getPayableAccountNumber();
+                if (accountNumber == null || accountNumber.isBlank()) {
+                    accountNumber = legacyPayableAccount(taxLine.getTaxItemCode());
+                }
+                JournalEntry taxEntry = entry(lookup(accountNumber), BigDecimal.ZERO, taxLine.getTaxAmount(),
+                        "Sales tax " + taxLine.getTaxItemCode(), line++);
+                taxEntry.setTaxAgency(taxLine.getTaxItem().getAgency());
+                taxEntry.setTaxItem(taxLine.getTaxItem());
+                entries.add(taxEntry);
+            }
+        } else {
+            BigDecimal gst = invoice.getGstAmount() == null ? BigDecimal.ZERO : invoice.getGstAmount();
+            if (gst.compareTo(BigDecimal.ZERO) > 0) {
+                entries.add(entry(lookup(TPS_PAYABLE), BigDecimal.ZERO, gst, "TPS/GST collected", line++));
+            }
+            BigDecimal qst = invoice.getQstAmount() == null ? BigDecimal.ZERO : invoice.getQstAmount();
+            if (qst.compareTo(BigDecimal.ZERO) > 0) {
+                entries.add(entry(lookup(TVQ_PAYABLE), BigDecimal.ZERO, qst, "TVQ/QST collected", line++));
+            }
+            BigDecimal hst = invoice.getHstAmount() == null ? BigDecimal.ZERO : invoice.getHstAmount();
+            if (hst.compareTo(BigDecimal.ZERO) > 0) {
+                entries.add(entry(lookup(HST_PAYABLE), BigDecimal.ZERO, hst, "HST collected", line++));
+            }
         }
 
         jl.setEntries(entries);
@@ -124,5 +140,15 @@ public class InvoicePostingService {
     private ChartOfAccount lookup(String accountNumber) {
         return accountRepository.findByCompanyIdAndAccountNumber(companyContext.requireCompanyId(), accountNumber)
             .orElseThrow(() -> new IllegalStateException("Required account not seeded: " + accountNumber));
+    }
+
+    private String legacyPayableAccount(String taxItemCode) {
+        return switch (TaxCalculationService.component(taxItemCode)) {
+            case "GST" -> TPS_PAYABLE;
+            case "HST" -> HST_PAYABLE;
+            case "QST" -> TVQ_PAYABLE;
+            default -> throw new IllegalStateException(
+                    "Tax item " + taxItemCode + " must have a configured payable account");
+        };
     }
 }

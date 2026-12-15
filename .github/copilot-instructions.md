@@ -43,6 +43,7 @@ Before completing a change, verify that both language bundles still contain the 
 - Choose an icon and semantic color appropriate to the action (for example, green for issue/save, blue for edit/download, and red for delete/cancel).
 - Give every icon action a localized `title` tooltip and a matching `aria-label`; add the stable key to both English and French bundles.
 - Initialize Bootstrap tooltips on pages that use `data-bs-toggle="tooltip"`.
+- In table action columns, place each row’s actions side by side in a horizontal flex container rather than stacking them vertically.
 
 ## Database schema files and migrations
 

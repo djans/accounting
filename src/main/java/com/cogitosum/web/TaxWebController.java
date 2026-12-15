@@ -14,6 +14,7 @@ import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -53,7 +54,9 @@ public class TaxWebController {
         model.addAttribute("periods", all);
         model.addAttribute("showAll", showAll);
         model.addAttribute("openCount", all.stream().filter(p -> p.getStatus() == TaxFilingStatus.OPEN || p.getStatus() == TaxFilingStatus.CALCULATED).count());
-        model.addAttribute("filedCount", all.stream().filter(p -> p.getStatus() == TaxFilingStatus.FILED).count());
+        model.addAttribute("filedCount", all.stream()
+                .filter(p -> p.getStatus() == TaxFilingStatus.FILED)
+                .count());
         model.addAttribute("active", "tax-dashboard");
         return "tax/dashboard";
     }
@@ -303,6 +306,9 @@ public class TaxWebController {
                 model.addAttribute("period", p);
                 model.addAttribute("collectedDetail", filingService.getTaxCollectedDetail(p.getAgency(), p.getPeriodStart(), p.getPeriodEnd()));
                 model.addAttribute("itcDetail", filingService.getItcDetail(p.getAgency(), p.getPeriodStart(), p.getPeriodEnd()));
+                model.addAttribute("settlements", filingService.getSettlementHistory(p.getId()));
+                model.addAttribute("outstandingSettlement",
+                        filingService.getOutstandingSettlementAmount(p.getId()));
                 var returnLines = filingService.getReturnLineBreakdown(p);
                 model.addAttribute("taxReturnRows", filingService.getTaxReturnRows(p, returnLines));
                 model.addAttribute("hasUnmappedReturnLineAmounts",
@@ -375,10 +381,11 @@ public class TaxWebController {
 
     @PostMapping("/periods/{id}/file")
     public String file(@PathVariable Long id,
+                       Authentication authentication,
                        RedirectAttributes ra) {
         try {
-            filingService.file(id, "portal");
-            ra.addFlashAttribute("flashSuccess", "Return filed. Filing journal posted.");
+            filingService.file(id, authenticatedActor(authentication));
+            ra.addFlashAttribute("flashSuccess", "Tax return prepared and filing journal posted.");
             return "redirect:/tax/periods/" + id + "/report";
         } catch (Exception e) {
             ra.addFlashAttribute("flashError", "Could not file: " + e.getMessage());
@@ -405,10 +412,17 @@ public class TaxWebController {
     public String pay(@PathVariable Long id,
                       @RequestParam String bankAccountNumber,
                       @RequestParam(required = false) LocalDate paymentDate,
+                      @RequestParam(required = false) BigDecimal amount,
+                      Authentication authentication,
                       RedirectAttributes ra) {
         try {
-            filingService.recordPayment(id, bankAccountNumber, paymentDate, "portal");
-            ra.addFlashAttribute("flashSuccess", "Payment recorded. Payment journal posted.");
+            if (amount == null) {
+                filingService.recordPayment(id, bankAccountNumber, paymentDate, authenticatedActor(authentication));
+            } else {
+                filingService.recordSettlement(
+                        id, bankAccountNumber, paymentDate, amount, authenticatedActor(authentication));
+            }
+            ra.addFlashAttribute("flashSuccess", "Tax settlement recorded. Journal posted.");
         } catch (Exception e) {
             ra.addFlashAttribute("flashError", "Could not record payment: " + e.getMessage());
         }
@@ -454,13 +468,19 @@ public class TaxWebController {
         return agencyService.getById(id)
             .map(a -> {
                 List<TaxFilingPeriod> periods = filingService.getByAgency(id);
-                BigDecimal totalCollected = periods.stream()
+                List<TaxFilingPeriod> filedPeriods = periods.stream()
+                    .filter(period -> period.getStatus() == TaxFilingStatus.FILED
+                            || period.getStatus() == TaxFilingStatus.PAID
+                            || period.getStatus() == TaxFilingStatus.REFUNDED
+                            || period.getStatus() == TaxFilingStatus.SETTLED)
+                    .toList();
+                BigDecimal totalCollected = filedPeriods.stream()
                     .map(p -> p.getTaxCollected() == null ? BigDecimal.ZERO : p.getTaxCollected())
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
-                BigDecimal totalItc = periods.stream()
+                BigDecimal totalItc = filedPeriods.stream()
                     .map(p -> p.getTaxItc() == null ? BigDecimal.ZERO : p.getTaxItc())
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
-                BigDecimal totalNet = periods.stream()
+                BigDecimal totalNet = filedPeriods.stream()
                     .map(p -> p.getNetOwing() == null ? BigDecimal.ZERO : p.getNetOwing())
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
                 model.addAttribute("agency", a);
@@ -475,5 +495,13 @@ public class TaxWebController {
                 ra.addFlashAttribute("flashError", "Agency not found");
                 return "redirect:/tax/agencies";
             });
+    }
+
+    private String authenticatedActor(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getName())) {
+            throw new IllegalStateException("An authenticated user is required for tax filing actions");
+        }
+        return authentication.getName();
     }
 }

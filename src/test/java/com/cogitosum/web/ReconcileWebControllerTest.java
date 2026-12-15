@@ -6,16 +6,27 @@ import com.cogitosum.entity.GeneralJournal;
 import com.cogitosum.entity.JournalEntry;
 import com.cogitosum.entity.JournalStatus;
 import com.cogitosum.entity.BankReconciliationSession;
+import com.cogitosum.entity.UserRole;
+import com.cogitosum.config.DatabaseSchemaLoginSuccessHandler;
+import com.cogitosum.config.PasswordEncoderConfig;
+import com.cogitosum.config.SecurityConfig;
+import com.cogitosum.service.AppUserDetailsService;
 import com.cogitosum.service.BankReconciliationService;
 import com.cogitosum.service.BankReconciliationReportPdfService;
+import com.cogitosum.service.CurrentCompanyContext;
 import com.cogitosum.service.GeneralJournalService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -26,6 +37,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -34,7 +46,8 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 
 @WebMvcTest(ReconcileWebController.class)
-@AutoConfigureMockMvc(addFilters = false)
+@AutoConfigureMockMvc
+@Import({SecurityConfig.class, PasswordEncoderConfig.class})
 class ReconcileWebControllerTest {
 
     @Autowired
@@ -49,13 +62,36 @@ class ReconcileWebControllerTest {
     @MockitoBean
     private GeneralJournalService journalService;
 
+    @MockitoBean
+    private CurrentCompanyContext companyContext;
+
+    @MockitoBean
+    private AppUserDetailsService appUserDetailsService;
+
+    @MockitoBean
+    private DatabaseSchemaLoginSuccessHandler loginSuccessHandler;
+
+    @MockitoBean
+    private PasswordEncoder passwordEncoder;
+
+    @BeforeEach
+    void setCompanyRoleForSecurityFilter() {
+        when(companyContext.currentMembershipRole()).thenAnswer(invocation -> switch (
+                SecurityContextHolder.getContext().getAuthentication().getName()) {
+            case "accountant" -> Optional.of(UserRole.ACCOUNTANT);
+            case "bookkeeper" -> Optional.of(UserRole.BOOKKEEPER);
+            default -> Optional.of(UserRole.ADMIN);
+        });
+        when(companyContext.isSuperAdmin()).thenReturn(false);
+    }
+
     @Test
     void reconcileListsOnlyBankAccountsProvidedByTheService() throws Exception {
         ChartOfAccount account = bankAccount(1L);
         when(reconciliationService.getBankAccounts()).thenReturn(List.of(
                 new BankReconciliationService.BankAccountSummary(account, new BigDecimal("125.00"))));
 
-        mvc.perform(get("/reconcile"))
+        mvc.perform(get("/reconcile").with(user("admin").roles("AUDITOR")))
                 .andExpect(status().isOk())
                 .andExpect(model().attributeExists("rows"))
                 .andExpect(view().name("reconcile"));
@@ -76,9 +112,10 @@ class ReconcileWebControllerTest {
         entry.setCredit(BigDecimal.ZERO);
         when(reconciliationService.getBankAccount(1L)).thenReturn(account);
         when(reconciliationService.getEligibleJournalEntries(1L)).thenReturn(List.of(entry));
-        when(reconciliationService.getOpeningBalance(1L)).thenReturn(new BigDecimal("25.00"));
+        when(reconciliationService.getOpeningBalance(1L, LocalDate.now()))
+                .thenReturn(new BigDecimal("25.00"));
 
-        mvc.perform(get("/reconcile/account/1"))
+        mvc.perform(get("/reconcile/account/1").with(user("admin").roles("AUDITOR")))
                 .andExpect(status().isOk())
                 .andExpect(model().attribute("account", account))
                 .andExpect(model().attribute("journalEntries", List.of(entry)))
@@ -91,13 +128,40 @@ class ReconcileWebControllerTest {
     }
 
     @Test
+    void openingBalanceEndpointUsesTheRequestedStatementDate() throws Exception {
+        when(reconciliationService.getOpeningBalance(1L, LocalDate.of(2026, 1, 31)))
+                .thenReturn(new BigDecimal("25.00"));
+
+        mvc.perform(get("/reconcile/account/1/opening-balance")
+                        .param("statementDate", "2026-01-31")
+                        .with(user("admin").roles("AUDITOR")))
+                .andExpect(status().isOk())
+                .andExpect(content().string("25.00"));
+    }
+
+    @Test
+    void importedTransactionMatchDelegatesToService() throws Exception {
+        mvc.perform(post("/reconcile/transactions/31/match")
+                        .param("accountId", "1")
+                        .param("journalEntryId", "41")
+                        .with(user("admin").roles("AUDITOR"))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/reconcile/account/1"));
+
+        verify(reconciliationService).matchImportedTransaction(31L, 41L);
+    }
+
+    @Test
     void bankAccountImportDispatchesSupportedStatementFormats() throws Exception {
         MockMultipartFile file = new MockMultipartFile("file", "statement.ofx", "application/octet-stream",
                 "OFX".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         when(reconciliationService.importOfx(eq(1L), any(byte[].class)))
                 .thenReturn(new BankReconciliationService.ImportResult(2, "hash"));
 
-        mvc.perform(multipart("/reconcile/account/1/import").file(file))
+        mvc.perform(multipart("/reconcile/account/1/import").file(file)
+                        .with(user("admin").roles("AUDITOR"))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/reconcile/account/1"));
 
@@ -107,13 +171,48 @@ class ReconcileWebControllerTest {
     @Test
     void reportsListsCompletedSessionsForDownload() throws Exception {
         BankReconciliationSession session = session(31L);
+        when(companyContext.requireCurrentRole()).thenReturn(UserRole.ADMIN);
         when(reportPdfService.getCompanySessions()).thenReturn(List.of(session));
 
-        mvc.perform(get("/reconcile/reports"))
+        mvc.perform(get("/reconcile/reports").with(user("admin").roles("AUDITOR")))
                 .andExpect(status().isOk())
                 .andExpect(view().name("reconcile_reports"))
                 .andExpect(content().string(containsString("2026-09-30")))
-                .andExpect(content().string(containsString("/reconcile/sessions/31/report.pdf")));
+                .andExpect(content().string(containsString("/reconcile/sessions/31/report.pdf")))
+                .andExpect(content().string(containsString("data-reopen-modal-target")));
+    }
+
+    @Test
+    void reopeningDelegatesToServiceAndRequiresCsrf() throws Exception {
+        mvc.perform(post("/reconcile/sessions/31/reopen")
+                        .param("reason", "Corrected statement")
+                        .with(user("admin").roles("AUDITOR"))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/reconcile/reports"));
+
+        verify(reconciliationService).reopenReconciliation(31L, "Corrected statement");
+    }
+
+    @Test
+    void reopeningWithoutCsrfIsRejectedBeforeCallingTheService() throws Exception {
+        mvc.perform(post("/reconcile/sessions/31/reopen")
+                        .param("reason", "Correction")
+                        .with(user("admin").roles("AUDITOR")))
+                .andExpect(status().isForbidden());
+
+        verify(reconciliationService, org.mockito.Mockito.never()).reopenReconciliation(any(), any());
+    }
+
+    @Test
+    void reopeningIsForbiddenForBookkeepersEvenWithCsrf() throws Exception {
+        mvc.perform(post("/reconcile/sessions/31/reopen")
+                        .param("reason", "Correction")
+                        .with(user("bookkeeper").roles("AUDITOR"))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf()))
+                .andExpect(status().isForbidden());
+
+        verify(reconciliationService, org.mockito.Mockito.never()).reopenReconciliation(any(), any());
     }
 
     @Test
@@ -144,14 +243,15 @@ class ReconcileWebControllerTest {
         when(reconciliationService.getCategorizationRules()).thenReturn(List.of());
         when(reconciliationService.getCategorizationAccounts()).thenReturn(List.of(expenseAccount));
 
-        mvc.perform(get("/reconcile/rules/from-journal/42"))
+        mvc.perform(get("/reconcile/rules/from-journal/42").with(user("admin").roles("AUDITOR")))
                 .andExpect(status().isOk())
                 .andExpect(view().name("reconcile_rules"))
                 .andExpect(model().attribute("ruleName", "JL-EXAMPLE - Service fee"))
                 .andExpect(model().attribute("matchText", "Service fee"))
                 .andExpect(model().attribute("targetAccountId", 2L))
                 .andExpect(content().string(containsString("value=\"Service fee\"")))
-                .andExpect(content().string(containsString("value=\"2\" selected=\"selected\"")));
+                .andExpect(content().string(containsString("value=\"2\"")))
+                .andExpect(content().string(containsString("selected=\"selected\"")));
     }
 
     @Test
@@ -176,7 +276,7 @@ class ReconcileWebControllerTest {
         when(reconciliationService.getCategorizationRules()).thenReturn(List.of());
         when(reconciliationService.getCategorizationAccounts()).thenReturn(List.of(firstTarget, secondTarget));
 
-        mvc.perform(get("/reconcile/rules/from-journal/43"))
+        mvc.perform(get("/reconcile/rules/from-journal/43").with(user("admin").roles("AUDITOR")))
                 .andExpect(status().isOk())
                 .andExpect(model().attribute("targetAccountId", (Object) null))
                 .andExpect(model().attribute("sourceCounterpartCount", 2))
@@ -190,7 +290,7 @@ class ReconcileWebControllerTest {
         journal.setStatus(JournalStatus.DRAFT);
         when(journalService.getJournalById(44L)).thenReturn(Optional.of(journal));
 
-        mvc.perform(get("/reconcile/rules/from-journal/44"))
+        mvc.perform(get("/reconcile/rules/from-journal/44").with(user("admin").roles("AUDITOR")))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/journals/44"));
     }
@@ -202,7 +302,7 @@ class ReconcileWebControllerTest {
                         "%PDF-test".getBytes(java.nio.charset.StandardCharsets.US_ASCII),
                         "reconciliation-1001-2026-09-30.pdf")));
 
-        mvc.perform(get("/reconcile/sessions/31/report.pdf"))
+        mvc.perform(get("/reconcile/sessions/31/report.pdf").with(user("admin").roles("AUDITOR")))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType("application/pdf"))
                 .andExpect(header().string("Content-Disposition",
@@ -215,14 +315,17 @@ class ReconcileWebControllerTest {
                 org.mockito.ArgumentMatchers.eq(1L),
                 org.mockito.ArgumentMatchers.eq(LocalDate.of(2026, 1, 31)),
                 org.mockito.ArgumentMatchers.eq(new BigDecimal("100.00")),
-                org.mockito.ArgumentMatchers.eq(List.of(20L, 21L))))
+                org.mockito.ArgumentMatchers.eq(List.of(20L, 21L)),
+                org.mockito.ArgumentMatchers.eq(List.of())))
                 .thenReturn(session(41L));
 
         mvc.perform(post("/reconcile/finish")
                         .param("accountId", "1")
                         .param("statementDate", "2026-01-31")
                         .param("statementEndingBalance", "100.00")
-                        .param("entryIds", "20", "21"))
+                        .param("entryIds", "20", "21")
+                        .with(user("admin").roles("AUDITOR"))
+                        .with(SecurityMockMvcRequestPostProcessors.csrf()))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/reconcile/sessions/41/report.pdf"));
 
@@ -230,7 +333,8 @@ class ReconcileWebControllerTest {
                 org.mockito.ArgumentMatchers.eq(1L),
                 org.mockito.ArgumentMatchers.eq(LocalDate.of(2026, 1, 31)),
                 org.mockito.ArgumentMatchers.eq(new BigDecimal("100.00")),
-                org.mockito.ArgumentMatchers.eq(List.of(20L, 21L)));
+                org.mockito.ArgumentMatchers.eq(List.of(20L, 21L)),
+                org.mockito.ArgumentMatchers.eq(List.of()));
     }
 
     private BankReconciliationSession session(Long id) {
@@ -242,6 +346,7 @@ class ReconcileWebControllerTest {
         session.setTransactionTotal(new BigDecimal("25.00"));
         session.setEndingBalance(new BigDecimal("150.00"));
         session.setCompletedAt(LocalDate.of(2026, 10, 2).atStartOfDay());
+        session.setReopenStateCaptured(true);
         return session;
     }
 

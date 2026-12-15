@@ -120,14 +120,15 @@ public class CreditCardChargeWebController {
                          @RequestParam Long vendorId, @RequestParam LocalDate chargeDate,
                          @RequestParam(required = false) String memo, @RequestParam Long expenseAccountId,
                          @RequestParam Long cardAccountId, @RequestParam BigDecimal totalAmount,
-                         @RequestParam String taxRegime, RedirectAttributes ra) {
+                         @RequestParam String taxRegime,
+                         @RequestParam(required = false) String vendorDocumentReference, RedirectAttributes ra) {
         try {
             chargeService.saveDraft(
                     vendorService.getVendorById(vendorId).orElseThrow(() -> new IllegalArgumentException("Vendor not found")),
                     chargeDate, memo,
                     accountService.getAccountById(expenseAccountId).orElseThrow(() -> new IllegalArgumentException("Expense account not found")),
                     accountService.getAccountById(cardAccountId).orElseThrow(() -> new IllegalArgumentException("Card account not found")),
-                    totalAmount, regimeForCode(taxRegime), reissueOfId);
+                    totalAmount, regimeForCode(taxRegime), reissueOfId, vendorDocumentReference);
             ra.addFlashAttribute("flashSuccess", message("creditCardCharges.draftSaved"));
             return "redirect:/credit-card-charges";
         } catch (IllegalArgumentException | IllegalStateException e) {
@@ -142,6 +143,7 @@ public class CreditCardChargeWebController {
                               @RequestParam(required = false) String memo,
                               @RequestParam Long expenseAccountId, @RequestParam Long cardAccountId,
                               @RequestParam BigDecimal totalAmount, @RequestParam String taxRegime,
+                              @RequestParam(required = false) String vendorDocumentReference,
                               RedirectAttributes ra) {
         try {
             chargeService.updateDraft(id,
@@ -149,7 +151,7 @@ public class CreditCardChargeWebController {
                     chargeDate, memo,
                     accountService.getAccountById(expenseAccountId).orElseThrow(() -> new IllegalArgumentException("Expense account not found")),
                     accountService.getAccountById(cardAccountId).orElseThrow(() -> new IllegalArgumentException("Card account not found")),
-                    totalAmount, regimeForCode(taxRegime));
+                    totalAmount, regimeForCode(taxRegime), vendorDocumentReference);
             ra.addFlashAttribute("flashSuccess", message("creditCardCharges.draftUpdated"));
         } catch (IllegalArgumentException | IllegalStateException e) {
             ra.addFlashAttribute("flashError", message("creditCardCharges.draftUpdateError", e.getMessage()));

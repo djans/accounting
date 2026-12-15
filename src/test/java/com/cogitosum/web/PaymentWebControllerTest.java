@@ -170,12 +170,18 @@ public class PaymentWebControllerTest {
     }
 
     @Test
-    public void createCustomerPayment_Success() throws Exception {
+    public void createCustomerPaymentMapsNonContiguousSelectionsToTheirOwnAmounts() throws Exception {
         ChartOfAccount bank = new ChartOfAccount(); bank.setId(1L);
         ChartOfAccount ar = new ChartOfAccount(); ar.setId(2L);
+        Customer customer = new Customer(); customer.setId(1L);
+        Invoice first = invoice(10L, customer);
+        Invoice middle = invoice(20L, customer);
+        Invoice last = invoice(30L, customer);
         when(accountService.getAccountById(1L)).thenReturn(Optional.of(bank));
         when(accountService.getAccountById(2L)).thenReturn(Optional.of(ar));
-        when(invoiceService.getInvoiceById(10L)).thenReturn(Optional.of(new Invoice()));
+        when(invoiceService.getInvoiceById(10L)).thenReturn(Optional.of(first));
+        when(invoiceService.getInvoiceById(20L)).thenReturn(Optional.of(middle));
+        when(invoiceService.getInvoiceById(30L)).thenReturn(Optional.of(last));
 
         mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/payments/customer")
                 .param("customerId", "1")
@@ -183,11 +189,46 @@ public class PaymentWebControllerTest {
                 .param("arAccountId", "2")
                 .param("paymentDate", "2023-10-01")
                 .param("paymentMethod", "CHEQUE")
-                .param("invoiceIds", "10")
-                .param("invoiceAmounts", "100.00"))
+                .param("invoiceIds", "10", "20", "30")
+                .param("selectedInvoiceIds", "10", "30")
+                .param("invoiceAmounts", "10.00", "20.00", "30.00"))
                 .andExpect(status().is3xxRedirection())
                 .andExpect(redirectedUrl("/payments"))
                 .andExpect(request().sessionAttribute("lastBankAccountId", 1L))
                 .andExpect(request().sessionAttribute("lastArAccountId", 2L));
+
+        org.mockito.ArgumentCaptor<List<Payment>> paymentsCaptor =
+                org.mockito.ArgumentCaptor.forClass((Class) List.class);
+        verify(paymentService).recordPayments(paymentsCaptor.capture());
+        List<Payment> requested = paymentsCaptor.getValue();
+        assertEquals(2, requested.size());
+        assertEquals(first, requested.get(0).getInvoice());
+        assertEquals(new BigDecimal("10.00"), requested.get(0).getAmount());
+        assertEquals(last, requested.get(1).getInvoice());
+        assertEquals(new BigDecimal("30.00"), requested.get(1).getAmount());
+    }
+
+    @Test
+    public void createCustomerPaymentRejectsMismatchedRowArrays() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/payments/customer")
+                        .param("customerId", "1")
+                        .param("bankAccountId", "1")
+                        .param("arAccountId", "2")
+                        .param("paymentDate", "2023-10-01")
+                        .param("paymentMethod", "CHEQUE")
+                        .param("invoiceIds", "10", "20")
+                        .param("selectedInvoiceIds", "10")
+                        .param("invoiceAmounts", "10.00"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(flash().attributeExists("flashError"));
+
+        verify(paymentService, never()).recordPayments(any());
+    }
+
+    private Invoice invoice(Long id, Customer customer) {
+        Invoice invoice = new Invoice();
+        invoice.setId(id);
+        invoice.setCustomer(customer);
+        return invoice;
     }
 }

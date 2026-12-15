@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en" th:lang="${#locale.language}" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('Sales quotes')}"></head>
+<body>
+<div class="portal-shell">
+    <div th:replace="~{fragments/layout :: sidebar('quotes')}"></div>
+    <main class="portal-main">
+        <div th:replace="~{fragments/layout :: topbar('Sales quotes')}"></div>
+        <section class="portal-content">
+            <div th:replace="~{fragments/layout :: flash}"></div>
+            <div class="portal-card">
+                <div class="portal-card-title">
+                    <span th:text="#{quotes.title}">Sales quotes</span>
+                    <a th:href="@{/quotes/new}" class="btn-portal" data-bs-toggle="tooltip"
+                       th:title="#{quotes.action.new}" th:attr="aria-label=#{quotes.action.new}">
+                        <i class="bi bi-plus-lg" aria-hidden="true"></i>
+                    </a>
+                </div>
+                <p class="text-muted" th:text="#{quotes.orderRule}">An accepted quote constitutes the sales order.</p>
+                <div class="empty-state" th:if="${#lists.isEmpty(quotes)}" th:text="#{quotes.empty}">No sales quotes yet.</div>
+                <table class="table-portal" th:unless="${#lists.isEmpty(quotes)}">
+                    <thead><tr>
+                        <th th:text="#{quotes.number}">Quote</th><th th:text="#{table.customer}">Customer</th>
+                        <th th:text="#{quotes.date}">Date</th><th th:text="#{quotes.validUntil}">Valid until</th>
+                        <th th:text="#{table.status}">Status</th><th class="num" th:text="#{table.total}">Total</th>
+                        <th><span class="visually-hidden" th:text="#{table.actions}">Actions</span></th>
+                    </tr></thead>
+                    <tbody><tr th:each="quote : ${quotes}">
+                        <td th:text="${quote.quoteNumber}">QUO-001</td>
+                        <td th:text="${quote.customer.businessName}">Customer</td>
+                        <td th:text="${quote.quoteDate}">2026-01-01</td>
+                        <td th:text="${quote.validUntil}">2026-01-31</td>
+                        <td th:text="${#messages.msg('quotes.status.' + quote.status.name())}">Draft</td>
+                        <td class="num" th:text="${#numbers.formatCurrency(quote.totalAmount)}">$0.00</td>
+                        <td><div class="d-flex gap-1">
+                            <a class="btn-portal btn-ghost btn-sm" th:href="@{/quotes/{id}(id=${quote.id})}"
+                               data-bs-toggle="tooltip" th:title="#{quotes.action.view}"
+                               th:attr="aria-label=#{quotes.action.view}"><i class="bi bi-eye" aria-hidden="true"></i></a>
+                        </div></td>
+                    </tr></tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        new bootstrap.Tooltip(element);
+    });
+});
+</script>
+</body>
+</html>

@@ -30,6 +30,9 @@ public class InvoiceService {
     private TaxCodeService taxCodeService;
 
     @Autowired
+    private TaxCalculationService taxCalculationService;
+
+    @Autowired
     private CustomerRepository customerRepository;
 
     @Autowired
@@ -60,11 +63,17 @@ public class InvoiceService {
         new TaxRegime("EXEMPT", "Hors taxe / Exonéré", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)
     );
 
-    public List<TaxRegime> getRegimes() { return REGIMES; }
+    public List<TaxRegime> getRegimes() {
+        List<TaxCode> codes = taxCodeService.getActiveCodes();
+        return codes.isEmpty()
+                ? REGIMES
+                : codes.stream().map(code -> taxCalculationService.toRegime(code, true)).toList();
+    }
 
     public TaxRegime findRegime(String code) {
         if (code == null) return null;
-        return REGIMES.stream().filter(r -> r.code().equals(code)).findFirst().orElse(null);
+        return getRegimes().stream().filter(r -> r.code().equals(code)).findFirst()
+                .orElseGet(() -> REGIMES.stream().filter(r -> r.code().equals(code)).findFirst().orElse(null));
     }
     
     @Transactional
@@ -103,6 +112,39 @@ public class InvoiceService {
             }
         }
         return saved;
+    }
+
+    @Transactional
+    void applyQuoteTaxSnapshot(Long invoiceId, SalesQuote quote) {
+        Invoice invoice = invoiceRepository.findByIdAndCompanyId(invoiceId, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Invoice not found"));
+        invoice.setSubtotal(quote.getSubtotal());
+        invoice.setGstAmount(quote.getGstAmount());
+        invoice.setHstAmount(quote.getHstAmount());
+        invoice.setQstAmount(quote.getQstAmount());
+        invoice.setOtherTaxAmount(quote.getOtherTaxAmount());
+        invoice.setTotalAmount(quote.getTotalAmount());
+        invoice.getTaxLines().clear();
+        for (SalesQuoteTaxLine snapshot : quote.getTaxLines()) {
+            TaxDocumentLine line = new TaxDocumentLine();
+            line.setCompany(invoice.getCompany());
+            line.setInvoice(invoice);
+            line.setTaxItem(snapshot.getTaxItem());
+            line.setTaxItemCode(snapshot.getTaxItemCode());
+            line.setTaxItemName(snapshot.getTaxItemName());
+            line.setTaxRate(snapshot.getTaxRate());
+            line.setAgencyCode(snapshot.getAgencyCode());
+            line.setAgencyName(snapshot.getAgencyName());
+            line.setPayableAccountNumber(snapshot.getPayableAccountNumber());
+            line.setItcAccountNumber(snapshot.getItcAccountNumber());
+            line.setSalesReturnLine(snapshot.getSalesReturnLine());
+            line.setPurchaseReturnLine(snapshot.getPurchaseReturnLine());
+            line.setSalesTax(true);
+            line.setTaxableBase(snapshot.getTaxableBase());
+            line.setTaxAmount(snapshot.getTaxAmount());
+            invoice.getTaxLines().add(line);
+        }
+        invoiceRepository.save(invoice);
     }
 
     public Invoice updateInvoice(Long id, Invoice invoice) {
@@ -226,7 +268,7 @@ public class InvoiceService {
 
     @Transactional
     public Invoice finalizeInvoice(Long id, String finalTemplateId) {
-        Optional<Invoice> invoice = invoiceRepository.findByIdAndCompanyId(
+        Optional<Invoice> invoice = invoiceRepository.findLockedByIdAndCompanyId(
                 id, companyContext.requireCompanyId());
         if (invoice.isPresent()) {
             Invoice inv = invoice.get();
@@ -300,7 +342,10 @@ public class InvoiceService {
 
     void calculateInvoiceTotals(Invoice invoice, String regimeCode) {
         String province = invoice.getCustomer() != null ? invoice.getCustomer().getProvince() : null;
-        String effectiveCode = regimeCode != null ? regimeCode : (province != null ? province : "FED");
+        if (province == null || province.isBlank()) {
+            province = companyContext.requireCompany().getDefaultTaxProvince();
+        }
+        String effectiveCode = regimeCode != null ? regimeCode : (province != null ? province : "QC");
         
         Optional<TaxCode> taxCodeOpt = taxCodeService.getAllCodes().stream()
                 .filter(c -> c.getCode().equals(effectiveCode))
@@ -314,22 +359,21 @@ public class InvoiceService {
         BigDecimal gst = BigDecimal.ZERO;
         BigDecimal hst = BigDecimal.ZERO;
         BigDecimal qst = BigDecimal.ZERO;
+        BigDecimal other = BigDecimal.ZERO;
 
         if (taxCodeOpt.isPresent() && taxCodeOpt.get().getSalesTaxGroup() != null) {
-            for (TaxItem item : taxCodeOpt.get().getSalesTaxGroup().getTaxItems()) {
-                if (Boolean.FALSE.equals(item.getForSales())) continue;
-                
-                BigDecimal taxAmount = subtotal.multiply(item.getRate()).setScale(2, java.math.RoundingMode.HALF_UP);
-                String code = item.getCode();
-                if (code.contains("TPS") || code.contains("GST")) {
-                    gst = gst.add(taxAmount);
-                } else if (code.contains("HST")) {
-                    hst = hst.add(taxAmount);
-                } else if (code.contains("TVQ") || code.contains("QST")) {
-                    qst = qst.add(taxAmount);
-                }
+            TaxCalculationService.Breakdown breakdown = taxCalculationService.calculate(
+                    taxCodeOpt.get().getSalesTaxGroup(), subtotal, true, invoice.getCompany());
+            gst = breakdown.gst();
+            hst = breakdown.hst();
+            qst = breakdown.qst();
+            other = breakdown.other();
+            for (TaxDocumentLine line : breakdown.lines()) {
+                line.setInvoice(invoice);
             }
+            invoice.setTaxLines(breakdown.lines());
         } else {
+            invoice.setTaxLines(List.of());
             // Fallback to legacy static rates if no tax code/group found
             TaxRegime regime = resolveRegime(province, regimeCode);
             gst = subtotal.multiply(regime.gstRate()).setScale(2, java.math.RoundingMode.HALF_UP);
@@ -340,15 +384,17 @@ public class InvoiceService {
         invoice.setGstAmount(gst);
         invoice.setHstAmount(hst);
         invoice.setQstAmount(qst);
-        invoice.setTotalAmount(subtotal.add(gst).add(hst).add(qst));
+        invoice.setOtherTaxAmount(other);
+        invoice.setTotalAmount(subtotal.add(gst).add(hst).add(qst).add(other));
     }
 
     public String effectiveTaxRegime(Invoice invoice) {
         if (invoice.getTaxRegime() != null && !invoice.getTaxRegime().isBlank()) {
             return invoice.getTaxRegime();
         }
-        if (invoice.getCustomer() == null || invoice.getCustomer().getProvince() == null) {
-            return "";
+        if (invoice.getCustomer() == null || invoice.getCustomer().getProvince() == null
+                || invoice.getCustomer().getProvince().isBlank()) {
+            return companyContext.requireCompany().getDefaultTaxProvince();
         }
         String province = invoice.getCustomer().getProvince();
         return switch (province) {

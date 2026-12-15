@@ -162,6 +162,7 @@
     </div>
     <div class="nav-group">
         <a th:href="@{/customers}" class="nav-link" th:classappend="${active=='customers'} ? ' active'"><i class="bi bi-people-fill nav-icon"></i> <span th:text="#{nav.customers}">Customers</span></a>
+        <a th:href="@{/quotes}" class="nav-link" th:classappend="${active=='quotes'} ? ' active'"><i class="bi bi-file-earmark-text nav-icon"></i> <span th:text="#{nav.quotes}">Sales quotes</span></a>
         <a th:href="@{/invoices}" class="nav-link" th:classappend="${active=='invoices'} ? ' active'"><i class="bi bi-receipt nav-icon"></i> <span th:text="#{nav.invoices}">Invoices</span></a>
         <a th:href="@{/credit-notes}" class="nav-link" th:classappend="${active=='credit-notes'} ? ' active'"><i class="bi bi-receipt-cutoff nav-icon"></i> <span th:text="#{nav.creditNotes}">Credit notes</span></a>
         <a th:href="@{/payments}" class="nav-link" th:classappend="${active=='payments'} ? ' active'"><i class="bi bi-cash-coin nav-icon"></i> <span th:text="#{nav.payments}">Payments</span></a>
@@ -170,6 +171,7 @@
         <a th:href="@{/transfers}" class="nav-link" th:classappend="${active=='transfers'} ? ' active'"><i class="bi bi-arrow-left-right nav-icon"></i> <span th:text="#{nav.transfers}">Transfers</span></a>
         <a th:href="@{/reports/billing}" class="nav-link" th:classappend="${active=='billing-reports'} ? ' active'"><i class="bi bi-bar-chart-line nav-icon"></i> <span th:text="#{nav.billingReports}">Billing Reports</span></a>
         <a th:href="@{/reports/aging}" class="nav-link" th:classappend="${active=='aging-summary'} ? ' active'"><i class="bi bi-hourglass-split nav-icon"></i> <span th:text="#{nav.agingSummary}">Aging Summary</span></a>
+        <a th:href="@{/reports/vendor-aging}" class="nav-link" th:classappend="${active=='vendor-aging'} ? ' active'"><i class="bi bi-hourglass-bottom nav-icon"></i> <span th:text="#{nav.vendorAging}">Vendor Aging</span></a>
     </div>
 
     <!-- Purchases -->

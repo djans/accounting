@@ -40,7 +40,8 @@ class ChequeServiceTest {
     @BeforeEach
     void setUp() {
         service = new ChequeService(
-                cheques, journalService, journals, vendors, customers, accounts, companyContext, taxCodeService);
+                cheques, journalService, journals, vendors, customers, accounts, companyContext,
+                taxCodeService, new TaxCalculationService());
         company = new Company();
         company.setId(1L);
         vendor = new Vendor();
@@ -81,7 +82,7 @@ class ChequeServiceTest {
     @Test
     void saveDraftAddsPurchaseTaxesToTheChequeTotal() {
         ChartOfAccount itcAccount = account(5L);
-        when(accounts.findByIdAndCompanyId(5L, 1L)).thenReturn(Optional.of(itcAccount));
+        when(accounts.findByCompanyIdAndAccountNumber(1L, "5")).thenReturn(Optional.of(itcAccount));
         when(taxCodeService.getActiveCodes()).thenReturn(List.of(taxCode("GST", "0.05000", itcAccount)));
         when(cheques.save(any(WrittenCheque.class))).thenAnswer(invocation -> invocation.getArgument(0));
         WrittenCheque cheque = cheque();
@@ -166,7 +167,7 @@ class ChequeServiceTest {
     @Test
     void issuePostsNetExpenseRecoverableTaxAndGrossChequeTotal() {
         ChartOfAccount itcAccount = account(5L);
-        when(accounts.findByIdAndCompanyId(5L, 1L)).thenReturn(Optional.of(itcAccount));
+        when(accounts.findByCompanyIdAndAccountNumber(1L, "5")).thenReturn(Optional.of(itcAccount));
         when(taxCodeService.getActiveCodes()).thenReturn(List.of(taxCode("GST", "0.05000", itcAccount)));
         WrittenCheque cheque = cheque();
         setChequeId(cheque, 12L);
@@ -305,10 +306,15 @@ class ChequeServiceTest {
     }
 
     private TaxCode taxCode(String code, String rate, ChartOfAccount itcAccount) {
+        TaxAgency agency = new TaxAgency();
+        agency.setCode("CRA");
+        agency.setName("Canada Revenue Agency");
         TaxItem item = new TaxItem();
         item.setCode(code);
+        item.setName(code);
         item.setRate(new BigDecimal(rate));
         item.setForPurchases(true);
+        item.setAgency(agency);
         item.setItcAccount(itcAccount);
         TaxGroup group = new TaxGroup();
         group.setTaxItems(List.of(item));
@@ -321,6 +327,7 @@ class ChequeServiceTest {
     private ChartOfAccount account(Long id) {
         ChartOfAccount account = new ChartOfAccount();
         account.setId(id);
+        account.setAccountNumber(id.toString());
         return account;
     }
 

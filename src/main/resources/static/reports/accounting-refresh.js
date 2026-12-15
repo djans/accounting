@@ -9,7 +9,7 @@
         })[character]);
     }
 
-    window.showTransactions = async function(accountId, accountName) {
+    window.showTransactions = async function(accountId, accountName, range) {
         const modal = new bootstrap.Modal(document.getElementById('transactionModal'));
         document.getElementById('modalAccountName').innerText = accountName;
         const tbody = document.getElementById('transaction-tbody');
@@ -19,7 +19,9 @@
         modal.show();
 
         try {
-            const resp = await fetch(`/api/accounting-reports/account-transactions/${accountId}`);
+            const query = new URLSearchParams(range || {});
+            const suffix = query.toString() ? `?${query}` : '';
+            const resp = await fetch(`/api/accounting-reports/account-transactions/${accountId}${suffix}`);
             if (resp.ok) {
                 const data = await resp.json();
                 if (data.length === 0) {
@@ -64,7 +66,18 @@
         }
 
         event.preventDefault();
-        window.showTransactions(link.dataset.accountId, link.dataset.accountName);
+        const incomeStatementBody = link.closest('#is-revenue, #is-expenses');
+        const range = {};
+        if (incomeStatementBody) {
+            const startDate = document.getElementById('startDate')?.value;
+            const endDate = document.getElementById('endDate')?.value;
+            if (startDate) range.from = startDate;
+            if (endDate) range.to = endDate;
+        } else {
+            const asOf = document.getElementById('asOf')?.value;
+            if (asOf) range.to = asOf;
+        }
+        window.showTransactions(link.dataset.accountId, link.dataset.accountName, range);
     });
 
     async function refresh(){

@@ -33,5 +33,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
     List<Invoice> findByCompanyIdAndCustomerIdOrderByInvoiceNumberDesc(Long companyId, Long customerId);
     List<Invoice> findByCompanyIdAndStatusOrderByInvoiceNumberDesc(Long companyId, InvoiceStatus status);
     List<Invoice> findByCompanyIdAndInvoiceDateBetweenOrderByInvoiceDateDesc(Long companyId, LocalDate startDate, LocalDate endDate);
+    List<Invoice> findByCompanyIdAndInvoiceDateLessThanEqualOrderByInvoiceDateAsc(Long companyId, LocalDate endDate);
     Long countByCompanyIdAndTaxRegime(Long companyId, String taxRegime);
 }

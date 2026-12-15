@@ -5,8 +5,10 @@ import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.GeneralJournal;
 import com.cogitosum.entity.JournalEntry;
 import com.cogitosum.entity.JournalStatus;
+import com.cogitosum.entity.UserRole;
 import com.cogitosum.service.BankReconciliationService;
 import com.cogitosum.service.BankReconciliationReportPdfService;
+import com.cogitosum.service.CurrentCompanyContext;
 import com.cogitosum.service.GeneralJournalService;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.http.ContentDisposition;
@@ -37,15 +39,18 @@ public class ReconcileWebController {
     private final BankReconciliationReportPdfService reportPdfService;
     private final GeneralJournalService journalService;
     private final MessageSource messageSource;
+    private final CurrentCompanyContext companyContext;
 
     public ReconcileWebController(BankReconciliationService reconciliationService,
                                   BankReconciliationReportPdfService reportPdfService,
                                   GeneralJournalService journalService,
-                                  MessageSource messageSource) {
+                                  MessageSource messageSource,
+                                  CurrentCompanyContext companyContext) {
         this.reconciliationService = reconciliationService;
         this.reportPdfService = reportPdfService;
         this.journalService = journalService;
         this.messageSource = messageSource;
+        this.companyContext = companyContext;
     }
 
     @GetMapping("/reconcile")
@@ -58,8 +63,26 @@ public class ReconcileWebController {
     @GetMapping("/reconcile/reports")
     public String reports(Model model) {
         model.addAttribute("sessions", reportPdfService.getCompanySessions());
+        UserRole role = companyContext.requireCurrentRole();
+        model.addAttribute("canReopen", role == UserRole.ADMIN || role == UserRole.ACCOUNTANT);
         model.addAttribute("active", "reconciliation-reports");
         return "reconcile_reports";
+    }
+
+    @PostMapping("/reconcile/sessions/{id}/reopen")
+    public String reopenReconciliation(@PathVariable Long id, @RequestParam String reason,
+                                       RedirectAttributes redirectAttributes) {
+        try {
+            reconciliationService.reopenReconciliation(id, reason);
+            redirectAttributes.addFlashAttribute("flashSuccess",
+                    messageSource.getMessage("reconcile.reopen.success", null, LocaleContextHolder.getLocale()));
+        } catch (IllegalArgumentException | IllegalStateException
+                 | org.springframework.security.access.AccessDeniedException exception) {
+            String message = messageSource.getMessage(
+                    "reconcile.reopen.failed", null, LocaleContextHolder.getLocale());
+            redirectAttributes.addFlashAttribute("flashError", message + ": " + exception.getMessage());
+        }
+        return "redirect:/reconcile/reports";
     }
 
     @GetMapping("/reconcile/sessions/{id}/report.pdf")
@@ -82,14 +105,24 @@ public class ReconcileWebController {
             model.addAttribute("journalEntries", entries);
             model.addAttribute("bankTransactions", reconciliationService.getImportedTransactions(id));
             model.addAttribute("categorizationAccounts", reconciliationService.getCategorizationAccounts());
-            model.addAttribute("openingBalance", reconciliationService.getOpeningBalance(id));
-            model.addAttribute("statementDate", LocalDate.now());
+            LocalDate statementDate = LocalDate.now();
+            model.addAttribute("openingBalance", reconciliationService.getOpeningBalance(id, statementDate));
+            model.addAttribute("statementDate", statementDate);
             model.addAttribute("active", "reconcile");
             return "reconcile_details";
         } catch (IllegalArgumentException ex) {
             redirectAttributes.addFlashAttribute("flashError", ex.getMessage());
             return "redirect:/reconcile";
         }
+    }
+
+    @GetMapping("/reconcile/account/{id}/opening-balance")
+    @org.springframework.web.bind.annotation.ResponseBody
+    public BigDecimal openingBalance(@PathVariable Long id,
+                                     @RequestParam @org.springframework.format.annotation.DateTimeFormat(
+                                             iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+                                     LocalDate statementDate) {
+        return reconciliationService.getOpeningBalance(id, statementDate);
     }
 
     @PostMapping("/reconcile/account/{id}/import")
@@ -124,6 +157,20 @@ public class ReconcileWebController {
             reconciliationService.reviewSuggestedCategory(id);
             redirectAttributes.addFlashAttribute("flashSuccess", "Suggested category reviewed");
         } catch (IllegalArgumentException exception) {
+            redirectAttributes.addFlashAttribute("flashError", exception.getMessage());
+        }
+        return "redirect:/reconcile/account/" + accountId;
+    }
+
+    @PostMapping("/reconcile/transactions/{id}/match")
+    public String matchImportedTransaction(@PathVariable Long id,
+                                           @RequestParam Long accountId,
+                                           @RequestParam Long journalEntryId,
+                                           RedirectAttributes redirectAttributes) {
+        try {
+            reconciliationService.matchImportedTransaction(id, journalEntryId);
+            redirectAttributes.addFlashAttribute("flashSuccess", "Bank transaction matched to journal entry");
+        } catch (IllegalArgumentException | IllegalStateException exception) {
             redirectAttributes.addFlashAttribute("flashError", exception.getMessage());
         }
         return "redirect:/reconcile/account/" + accountId;
@@ -225,13 +272,16 @@ public class ReconcileWebController {
                                        @RequestParam String statementDate,
                                        @RequestParam String statementEndingBalance,
                                        @RequestParam(value = "entryIds", required = false) List<Long> entryIds,
+                                       @RequestParam(value = "transactionIds", required = false)
+                                       List<Long> transactionIds,
                                        RedirectAttributes redirectAttributes) {
         try {
             var session = reconciliationService.reconcile(
                     accountId,
                     parseDate(statementDate),
                     new BigDecimal(statementEndingBalance),
-                    entryIds);
+                    entryIds == null ? List.of() : entryIds,
+                    transactionIds == null ? List.of() : transactionIds);
             redirectAttributes.addFlashAttribute("flashSuccess", "Bank reconciliation completed");
             return "redirect:/reconcile/sessions/" + session.getId() + "/report.pdf";
         } catch (Exception ex) {

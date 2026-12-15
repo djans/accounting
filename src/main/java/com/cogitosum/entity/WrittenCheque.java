@@ -17,6 +17,8 @@ public class WrittenCheque implements CompanyOwned {
     @JoinColumn(name = "company_id", nullable = false, updatable = false)
     private Company company;
     @Column(nullable = false) private String chequeNumber;
+    @Column(name = "vendor_document_reference", length = 120)
+    private String vendorDocumentReference;
     @Column(nullable = false) private LocalDate chequeDate;
     @ManyToOne(fetch = FetchType.EAGER, optional = false) private Vendor vendor;
     @ManyToOne(fetch = FetchType.EAGER, optional = false) private ChartOfAccount bankAccount;
@@ -49,6 +51,8 @@ public class WrittenCheque implements CompanyOwned {
     public void setCompany(Company value) { company = value; }
     public String getChequeNumber() { return chequeNumber; }
     public void setChequeNumber(String value) { chequeNumber = value; }
+    public String getVendorDocumentReference() { return vendorDocumentReference; }
+    public void setVendorDocumentReference(String value) { vendorDocumentReference = value; }
     public LocalDate getChequeDate() { return chequeDate; }
     public void setChequeDate(LocalDate value) { chequeDate = value; }
     public Vendor getVendor() { return vendor; }

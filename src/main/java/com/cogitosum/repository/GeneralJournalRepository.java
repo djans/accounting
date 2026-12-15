@@ -28,6 +28,7 @@ public interface GeneralJournalRepository extends JpaRepository<GeneralJournal, 
     List<GeneralJournal> findByCompanyIdAndJournalDateBetween(Long companyId, LocalDate startDate, LocalDate endDate);
     List<GeneralJournal> findByCompanyIdAndStatusAndJournalDateBetween(
             Long companyId, JournalStatus status, LocalDate startDate, LocalDate endDate);
+    boolean existsByCompanyIdAndJournalDateBetween(Long companyId, LocalDate startDate, LocalDate endDate);
     List<GeneralJournal> findAllByCompanyId(Long companyId);
 
     @Query("""

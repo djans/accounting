@@ -5,6 +5,7 @@ import com.cogitosum.service.BillPaymentService;
 import com.cogitosum.service.BillService;
 import com.cogitosum.service.ChartOfAccountService;
 import com.cogitosum.service.DocumentAttachmentService;
+import com.cogitosum.service.DocumentAuditService;
 import com.cogitosum.service.VendorService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Controller;
@@ -26,6 +27,7 @@ public class BillWebController {
     @Autowired private BillPaymentService billPaymentService;
     @Autowired private ChartOfAccountService accountService;
     @Autowired private DocumentAttachmentService attachmentService;
+    @Autowired private DocumentAuditService documentAuditService;
 
     @GetMapping
     public String list(Model model) {
@@ -44,6 +46,7 @@ public class BillWebController {
     @PostMapping
     public String create(@RequestParam Long vendorId,
                          @RequestParam(required = false) String taxRegime,
+                         @RequestParam(required = false) String vendorDocumentReference,
                          @RequestParam(required = false) String notes,
                          @RequestParam(required = false) List<String> descriptions,
                          @RequestParam(required = false) List<BigDecimal> quantities,
@@ -56,6 +59,7 @@ public class BillWebController {
 
             Bill bill = new Bill();
             bill.setVendor(vendor);
+            bill.setVendorDocumentReference(vendorDocumentReference);
             bill.setNotes(notes);
             bill.setStatus(BillStatus.DRAFT);
 
@@ -99,6 +103,7 @@ public class BillWebController {
                     model.addAttribute("methods", PaymentMethod.values());
                     model.addAttribute("bankAccounts", bankAccountChoices());
                     model.addAttribute("attachments", attachmentService.listBillAttachments(id));
+                    model.addAttribute("documentHistory", documentAuditService.billHistory(id));
                     return "bills/detail";
                 })
                 .orElseGet(() -> {

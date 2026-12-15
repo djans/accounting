@@ -4,11 +4,14 @@ import com.cogitosum.entity.Customer;
 import com.cogitosum.entity.Company;
 import com.cogitosum.entity.Invoice;
 import com.cogitosum.entity.InvoiceFinalPdf;
+import com.cogitosum.entity.InvoiceStatus;
 import com.cogitosum.entity.LineItem;
+import com.cogitosum.entity.UserAccount;
 import com.cogitosum.repository.InvoiceFinalPdfRepository;
 import com.cogitosum.repository.InvoiceRepository;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +22,8 @@ import javax.imageio.ImageIO;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFRun;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -31,6 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -42,6 +49,7 @@ class InvoicePdfServiceTest {
     @Mock private InvoiceFinalPdfRepository finalPdfRepository;
     @Mock private InvoiceRepository invoiceRepository;
     @Mock private CurrentCompanyContext companyContext;
+    @Mock private DocumentAuditService auditService;
 
     @Test
     void fillsDocxTemplateBeforeConvertingInvoiceToPdf() throws Exception {
@@ -58,7 +66,7 @@ class InvoicePdfServiceTest {
         when(pdfConverter.convertToPdf(any())).thenReturn(expectedPdf);
         InvoicePdfService service = new InvoicePdfService(
                 invoiceRepository, companyContext, new InvoiceDocxTemplateRenderer(), pdfConverter,
-                invoiceTemplateService, finalPdfRepository);
+                invoiceTemplateService, finalPdfRepository, auditService);
 
         byte[] pdf = service.createInvoicePdf(invoice);
 
@@ -94,13 +102,77 @@ class InvoicePdfServiceTest {
                 .thenReturn(java.util.Optional.of(new InvoiceFinalPdf(24L, finalPdf)));
         InvoicePdfService service = new InvoicePdfService(
                 invoiceRepository, companyContext, new InvoiceDocxTemplateRenderer(), pdfConverter,
-                invoiceTemplateService, finalPdfRepository);
+                invoiceTemplateService, finalPdfRepository, auditService);
 
         InvoicePdfService.InvoicePdf downloaded = service.downloadInvoice(24L, "custom-fr").orElseThrow();
 
         assertArrayEquals(finalPdf, downloaded.content());
         assertEquals("invoice-INV-101.pdf", downloaded.filename());
         org.mockito.Mockito.verifyNoInteractions(pdfConverter, invoiceTemplateService);
+    }
+
+    @Test
+    void storesAnIssuedFinalPdfWithChecksumAndActorUsingInsertOnly() throws Exception {
+        Invoice invoice = invoice();
+        invoice.setId(24L);
+        invoice.setStatus(InvoiceStatus.SENT);
+        Company company = new Company();
+        company.setId(7L);
+        invoice.setCompany(company);
+        UserAccount actor = org.mockito.Mockito.mock(UserAccount.class);
+        when(actor.getEmail()).thenReturn("accountant@example.test");
+        when(companyContext.requireCompanyId()).thenReturn(7L);
+        when(companyContext.currentUser()).thenReturn(actor);
+        when(invoiceRepository.findByIdAndCompanyId(24L, 7L)).thenReturn(java.util.Optional.of(invoice));
+        InvoicePdfService service = new InvoicePdfService(
+                invoiceRepository, companyContext, new InvoiceDocxTemplateRenderer(), pdfConverter,
+                invoiceTemplateService, finalPdfRepository, auditService);
+        byte[] pdf = validPdf();
+
+        service.storeFinalPdf(24L, pdf);
+
+        verify(finalPdfRepository).insertFinalSnapshot(eq(24L), any(byte[].class),
+                eq(DocumentAuditService.sha256(pdf)), eq("accountant@example.test"), any());
+        verify(finalPdfRepository, org.mockito.Mockito.never()).save(any(InvoiceFinalPdf.class));
+        verify(auditService).record(any(), eq(com.cogitosum.entity.DocumentAuditEventType.INVOICE_FINAL_PDF_CREATED),
+                any(), eq(24L), eq(24L), isNull(), any(), eq("application/pdf"),
+                eq((long) pdf.length), eq(DocumentAuditService.sha256(pdf)));
+    }
+
+    @Test
+    void doesNotStoreFinalPdfForDraftInvoices() throws Exception {
+        Invoice invoice = invoice();
+        invoice.setId(24L);
+        invoice.setStatus(InvoiceStatus.DRAFT);
+        when(companyContext.requireCompanyId()).thenReturn(7L);
+        when(invoiceRepository.findByIdAndCompanyId(24L, 7L)).thenReturn(java.util.Optional.of(invoice));
+        InvoicePdfService service = new InvoicePdfService(
+                invoiceRepository, companyContext, new InvoiceDocxTemplateRenderer(), pdfConverter,
+                invoiceTemplateService, finalPdfRepository, auditService);
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> service.storeFinalPdf(24L, validPdf()));
+
+        org.mockito.Mockito.verifyNoInteractions(finalPdfRepository, auditService);
+    }
+
+    @Test
+    void refusesToDownloadStoredFinalPdfWhenItsChecksumDoesNotMatch() {
+        byte[] pdf = "%PDF-final".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        Invoice invoice = invoice();
+        invoice.setId(24L);
+        when(companyContext.requireCompanyId()).thenReturn(7L);
+        when(invoiceRepository.findByIdAndCompanyId(24L, 7L)).thenReturn(java.util.Optional.of(invoice));
+        when(finalPdfRepository.findById(24L))
+                .thenReturn(java.util.Optional.of(new InvoiceFinalPdf(24L, pdf, "0".repeat(64), "user")));
+        InvoicePdfService service = new InvoicePdfService(
+                invoiceRepository, companyContext, new InvoiceDocxTemplateRenderer(), pdfConverter,
+                invoiceTemplateService, finalPdfRepository, auditService);
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class, () -> service.downloadStoredInvoice(24L));
+
+        org.mockito.Mockito.verifyNoInteractions(auditService);
     }
 
     @Test
@@ -127,6 +199,30 @@ class InvoicePdfServiceTest {
         try (XWPFDocument document = new XWPFDocument(new ByteArrayInputStream(rendered))) {
             assertEquals(1, document.getAllPictures().size());
             assertFalse(document.getParagraphs().getFirst().getText().contains("{{company.logo}}"));
+            var extent = document.getParagraphs().getFirst().getRuns().get(1)
+                    .getCTR().getDrawingArray(0).getInlineArray(0).getExtent();
+            assertEquals(1_280_160L, extent.getCx());
+            assertEquals(640_080L, extent.getCy());
+        }
+    }
+
+    @Test
+    void rendersConfiguredOtherTaxAmountToken() throws Exception {
+        ByteArrayOutputStream templateBytes = new ByteArrayOutputStream();
+        try (XWPFDocument template = new XWPFDocument()) {
+            template.createParagraph().createRun().setText("{{invoice.otherTaxAmount}}");
+            template.write(templateBytes);
+        }
+        Invoice invoice = invoice();
+        invoice.setOtherTaxAmount(new BigDecimal("2.50"));
+        InvoiceDocxTemplateRenderer renderer = new InvoiceDocxTemplateRenderer(
+                new ByteArrayResource(templateBytes.toByteArray()));
+
+        byte[] rendered = renderer.render(invoice, java.util.Locale.CANADA);
+
+        try (XWPFDocument document = new XWPFDocument(new ByteArrayInputStream(rendered))) {
+            assertTrue(document.getParagraphs().getFirst().getText().contains("2.50"));
+            assertFalse(document.getParagraphs().getFirst().getText().contains("{{"));
         }
     }
 
@@ -279,6 +375,15 @@ class InvoicePdfServiceTest {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         ImageIO.write(image, "png", output);
         return output.toByteArray();
+    }
+
+    private byte[] validPdf() throws IOException {
+        try (PDDocument document = new PDDocument();
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            document.addPage(new PDPage());
+            document.save(output);
+            return output.toByteArray();
+        }
     }
 
     private Invoice invoice() {

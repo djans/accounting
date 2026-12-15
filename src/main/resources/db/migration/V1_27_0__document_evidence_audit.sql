@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.
+-- Adds document hashes and a durable audit history, backfilling existing file hashes.

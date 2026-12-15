@@ -27,6 +27,8 @@ public class CreditCardChargeService {
     private final GeneralJournalRepository journalRepository;
     private final BillService billService;
     private final CurrentCompanyContext companyContext;
+    private final TaxCodeService taxCodeService;
+    private final TaxCalculationService taxCalculationService;
 
     public CreditCardChargeService(CreditCardChargeRepository chargeRepository,
                                    ChartOfAccountRepository accountRepository,
@@ -34,7 +36,9 @@ public class CreditCardChargeService {
                                    GeneralJournalService journalService,
                                    GeneralJournalRepository journalRepository,
                                    BillService billService,
-                                   CurrentCompanyContext companyContext) {
+                                   CurrentCompanyContext companyContext,
+                                   TaxCodeService taxCodeService,
+                                   TaxCalculationService taxCalculationService) {
         this.chargeRepository = chargeRepository;
         this.accountRepository = accountRepository;
         this.vendorRepository = vendorRepository;
@@ -42,6 +46,8 @@ public class CreditCardChargeService {
         this.journalRepository = journalRepository;
         this.billService = billService;
         this.companyContext = companyContext;
+        this.taxCodeService = taxCodeService;
+        this.taxCalculationService = taxCalculationService;
     }
 
     public List<CreditCardCharge> findAll() {
@@ -70,6 +76,14 @@ public class CreditCardChargeService {
     public CreditCardCharge saveDraft(Vendor vendor, LocalDate date, String memo,
                                       ChartOfAccount expense, ChartOfAccount card,
                                       BigDecimal total, TaxRegime regime, Long reissueOfId) {
+        return saveDraft(vendor, date, memo, expense, card, total, regime, reissueOfId, null);
+    }
+
+    @Transactional
+    public CreditCardCharge saveDraft(Vendor vendor, LocalDate date, String memo,
+                                      ChartOfAccount expense, ChartOfAccount card,
+                                      BigDecimal total, TaxRegime regime, Long reissueOfId,
+                                      String vendorDocumentReference) {
         Long companyId = companyContext.requireCompanyId();
         CreditCardCharge charge = new CreditCardCharge();
         charge.setCompany(companyContext.requireCompany());
@@ -81,6 +95,9 @@ public class CreditCardChargeService {
             charge.setReissueOf(original);
         }
         prepare(charge, vendor, date, memo, expense, card, total, regime, companyId);
+        charge.setVendorDocumentReference(BillService.normalizeVendorDocumentReference(vendorDocumentReference));
+        billService.ensureVendorDocumentReferenceAvailable(vendor.getId(), charge.getVendorDocumentReference(),
+                "card", null);
         return chargeRepository.save(charge);
     }
 
@@ -88,11 +105,21 @@ public class CreditCardChargeService {
     public CreditCardCharge updateDraft(Long id, Vendor vendor, LocalDate date, String memo,
                                         ChartOfAccount expense, ChartOfAccount card,
                                         BigDecimal total, TaxRegime regime) {
+        return updateDraft(id, vendor, date, memo, expense, card, total, regime, null);
+    }
+
+    @Transactional
+    public CreditCardCharge updateDraft(Long id, Vendor vendor, LocalDate date, String memo,
+                                        ChartOfAccount expense, ChartOfAccount card,
+                                        BigDecimal total, TaxRegime regime, String vendorDocumentReference) {
         Long companyId = companyContext.requireCompanyId();
         CreditCardCharge charge = chargeRepository.findLockedByIdAndCompanyId(id, companyId)
                 .orElseThrow(() -> new IllegalArgumentException("Credit card charge not found"));
         requireStatus(charge, CreditCardChargeStatus.DRAFT, "Only draft charges can be edited");
         prepare(charge, vendor, date, memo, expense, card, total, regime, companyId);
+        charge.setVendorDocumentReference(BillService.normalizeVendorDocumentReference(vendorDocumentReference));
+        billService.ensureVendorDocumentReferenceAvailable(vendor.getId(), charge.getVendorDocumentReference(),
+                "card", charge.getId());
         return chargeRepository.save(charge);
     }
 
@@ -206,6 +233,9 @@ public class CreditCardChargeService {
     }
 
     private GeneralJournal buildJournal(CreditCardCharge charge) {
+        if (charge.getTaxLines() != null && !charge.getTaxLines().isEmpty()) {
+            return buildConfiguredTaxJournal(charge);
+        }
         TaxRegime regime = regimeForCode(charge.getTaxRegime());
         GeneralJournal journal = new GeneralJournal();
         journal.setJournalDate(charge.getChargeDate());
@@ -247,7 +277,16 @@ public class CreditCardChargeService {
         if (card.getAccountType() != AccountType.LIABILITY) {
             throw new IllegalArgumentException("The credit card account must be a liability account");
         }
-        BigDecimal multiplier = BigDecimal.ONE.add(regime.gstRate()).add(regime.hstRate()).add(regime.qstRate());
+        TaxCode taxCode = taxCodeService.getActiveCodes().stream()
+                .filter(code -> code.getCode().equals(regime.code()))
+                .findFirst()
+                .orElse(null);
+        TaxRegime effectiveRegime = taxCode == null
+                ? regime
+                : taxCalculationService.toRegime(taxCode, false);
+        BigDecimal multiplier = BigDecimal.ONE.add(effectiveRegime.gstRate())
+                .add(effectiveRegime.hstRate()).add(effectiveRegime.qstRate())
+                .add(effectiveRegime.otherRate());
         BigDecimal gross = total.setScale(2, RoundingMode.HALF_UP);
         BigDecimal net = gross.divide(multiplier, 2, RoundingMode.HALF_UP);
         charge.setVendor(vendor);
@@ -259,6 +298,54 @@ public class CreditCardChargeService {
         charge.setNetAmount(net);
         charge.setTaxAmount(gross.subtract(net).setScale(2, RoundingMode.HALF_UP));
         charge.setTaxRegime(regime.code());
+        if (taxCode != null && taxCode.getPurchaseTaxGroup() != null) {
+            TaxCalculationService.Breakdown breakdown = taxCalculationService.calculate(
+                    taxCode.getPurchaseTaxGroup(), net, false, companyContext.requireCompany());
+            List<TaxDocumentLine> taxLines = breakdown.lines();
+            taxLines.forEach(line -> line.setCreditCardCharge(charge));
+            adjustTaxLineRounding(taxLines, charge.getTaxAmount());
+            charge.setTaxLines(taxLines);
+        } else {
+            charge.setTaxLines(List.of());
+        }
+    }
+
+    private GeneralJournal buildConfiguredTaxJournal(CreditCardCharge charge) {
+        GeneralJournal journal = new GeneralJournal();
+        journal.setJournalDate(charge.getChargeDate());
+        journal.setNarrative("Credit card charge - " + charge.getVendor().getBusinessName());
+        journal.setReference("CARD-CHARGE-" + charge.getId());
+        List<JournalEntry> entries = new java.util.ArrayList<>();
+        entries.add(entry(charge.getExpenseAccount(), charge.getNetAmount(), BigDecimal.ZERO,
+                charge.getMemo(), 1));
+        int lineNumber = 2;
+        for (TaxDocumentLine taxLine : charge.getTaxLines()) {
+            ChartOfAccount account = taxLine.getItcAccountNumber() == null
+                    ? charge.getExpenseAccount() : lookup(taxLine.getItcAccountNumber());
+            JournalEntry taxEntry = entry(account, taxLine.getTaxAmount(), BigDecimal.ZERO,
+                    "Purchase tax " + taxLine.getTaxItemCode(), lineNumber++);
+            taxEntry.setTaxAgency(taxLine.getTaxItem().getAgency());
+            taxEntry.setTaxItem(taxLine.getTaxItem());
+            taxEntry.setVendor(charge.getVendor());
+            entries.add(taxEntry);
+        }
+        entries.add(entry(charge.getCardAccount(), BigDecimal.ZERO, charge.getTotalAmount(),
+                "Credit card payable", lineNumber));
+        journal.setEntries(entries);
+        return journal;
+    }
+
+    private void adjustTaxLineRounding(List<TaxDocumentLine> lines, BigDecimal expectedTotal) {
+        if (lines.isEmpty()) {
+            if (expectedTotal.signum() != 0) {
+                throw new IllegalStateException("A configured tax code has a tax total but no tax items");
+            }
+            return;
+        }
+        BigDecimal calculated = lines.stream().map(TaxDocumentLine::getTaxAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        TaxDocumentLine finalLine = lines.get(lines.size() - 1);
+        finalLine.setTaxAmount(finalLine.getTaxAmount().add(expectedTotal.subtract(calculated)));
     }
 
     private TaxRegime regimeForCode(String code) {

@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.stereotype.Repository;
 
+import java.sql.DatabaseMetaData;
 import java.util.Locale;
 import java.util.List;
 import java.util.Optional;
@@ -126,12 +127,28 @@ public class JdbcCompanyMembershipRepository implements CompanyMembershipReposit
 
     private boolean hasColumn(String tableName, String columnName) {
         return jdbcTemplate.execute((ConnectionCallback<Boolean>) connection -> {
-            try (var columns = connection.getMetaData().getColumns(
-                    connection.getCatalog(), null, "%", "%")) {
-                while (columns.next()) {
-                    if (tableName.equalsIgnoreCase(columns.getString("TABLE_NAME"))
-                            && columnName.equalsIgnoreCase(columns.getString("COLUMN_NAME"))) {
-                        return true;
+            DatabaseMetaData metadata = connection.getMetaData();
+            if (metadata.getDatabaseProductName().toLowerCase(Locale.ROOT).contains("sqlite")) {
+                String escapedTable = tableName.replace("\"", "\"\"");
+                try (var statement = connection.createStatement();
+                     var columns = statement.executeQuery("PRAGMA table_info(\"" + escapedTable + "\")")) {
+                    while (columns.next()) {
+                        if (columnName.equalsIgnoreCase(columns.getString("name"))) {
+                            return true;
+                        }
+                    }
+                }
+            } else {
+                for (String tablePattern : new String[] {
+                        tableName, tableName.toUpperCase(Locale.ROOT)}) {
+                    try (var columns = metadata.getColumns(
+                            connection.getCatalog(), null, tablePattern, columnName)) {
+                        while (columns.next()) {
+                            if (tableName.equalsIgnoreCase(columns.getString("TABLE_NAME"))
+                                    && columnName.equalsIgnoreCase(columns.getString("COLUMN_NAME"))) {
+                                return true;
+                            }
+                        }
                     }
                 }
             }

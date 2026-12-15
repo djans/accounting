@@ -43,7 +43,7 @@ writable file path on the application host. The destination connection is
 saved to the runtime configuration, and the application must be restarted
 immediately after a successful migration.
 When MySQL is the current source, the migration page shows its active JDBC URL
-and username plus its password in a masked, read-only field for SuperAdmins.
+and username to SuperAdmins; it never displays the active password.
 
 Keep this file readable only by the account running the application. Setup
 creates it with owner-only POSIX permissions where supported; on Windows it
@@ -102,10 +102,60 @@ Do not commit credentials to source control.
 
 Invoice and bill pages accept PDF, JPEG, and PNG attachments up to 10 MiB.
 Uploads are company-scoped and stored in the database; they are included in the
-application's JSON backup and restore. From the invoice list, select invoices
-to download their generated PDFs and attached PDFs together; one PDF downloads
-directly and multiple PDFs are packaged in a ZIP. The customer statement page
-shows activity for a selected customer and date range and offers a PDF download.
+application's JSON backup and restore. Each company is limited to 1,000
+attachments and 1 GiB of attachment content by default; configure
+`app.attachments.max-company-files` and `app.attachments.max-company-size` in
+`application.yml` to change those limits. Uploads are structurally checked and
+stored with SHA-256 hashes, which are validated on download, backup, restore,
+and database migration. Issued invoice and received bill attachments cannot be
+deleted; final invoice PDF snapshots are immutable. Invoice and bill detail
+pages show the recorded document activity. From the invoice list, select
+invoices to download their generated PDFs and attached PDFs together; one PDF
+downloads directly and multiple PDFs are packaged in a ZIP. The customer
+statement page shows activity for a selected customer and date range and
+offers a PDF download.
+
+### Database backups and restores
+
+Only a SuperAdmin can export or restore the complete database. New JSON backups
+include a per-table row count and SHA-256 integrity manifest; legacy version 1
+backups remain supported. A full restore checks the backup inventory, document
+checksums, and database foreign-key relationships before committing. Keep
+backups offline and protect them as they contain every company's data and
+document contents. Upload limits default to 20 MB per file and 21 MB per
+request; configure `APP_DATABASE_MAX_UPLOAD_SIZE` and
+`APP_DATABASE_MAX_REQUEST_SIZE` to change the multipart limits. Export and
+restore currently hold the JSON backup in memory, so increasing these limits
+also increases memory requirements.
+
+Initial-data package previews are encrypted in shared database storage for up
+to 15 minutes and are removed after expiration or successful import. Configure
+`APP_MIGRATION_PACKAGE_ENCRYPTION_KEY` on every application instance to the
+same Base64-encoded random 32-byte key; preview validation fails explicitly
+when the key is missing or invalid. Temporary previews are not included in
+database backups or cross-engine migrations.
+
+### Sales quotes
+
+Sales quotes are company-scoped, CAD-only, non-posting documents with a
+validity date, payment terms, descriptive lines, and configured-tax snapshots.
+An accepted quote itself constitutes the sales order; there is no separate
+order document in v1. Quotes do not create receivables or tax-filing entries.
+Converting an accepted quote creates one draft invoice and preserves the
+customer, quote date, payment terms, notes, lines, and accepted tax snapshots.
+Accounting starts only when that invoice is issued. Initial-data migration
+package versions 1 through 4 do not import quotes and retain their existing
+contracts.
+
+### Configured taxes and filings
+
+Each company can configure tax items, agencies, rates, ledger accounts, and
+return-line mappings. Issued invoices, bills, credit notes, card charges, and
+cheque expenses retain the tax treatment used when they were created. Filing
+periods are calculated from those document snapshots and posted journal tax
+entries; configured return lines are generic reports, not official provincial
+or CRA forms. For non-CRA/RQ agencies, filing adjustments and payments use the
+payable and recoverable accounts configured on the tax items.
 
 ### Invoice PDF template
 
@@ -141,6 +191,9 @@ Use `{{company.address_1}}` for the company's street address and
 `{{customer.address_1}}` and `{{customer.address_2}}` for the corresponding
 customer fields. The previous `{{company.address}}` and
 `{{customer.address}}` placeholders remain supported for existing templates.
+Use `{{invoice.otherTaxAmount}}` to display the aggregate of configured tax
+items outside GST, HST, and QST; the amount is preserved with the issued
+invoice's tax treatment.
 
 LibreOffice is installed in the Docker image; local installations need
 LibreOffice installed. On Windows, the application checks the standard Program
@@ -188,7 +241,14 @@ original customer payment. Use **Print / Save as PDF** on the credit-note
 detail page to print or save a copy from the browser.
 Supplier payments affect the bill's paid total once when recorded. Marking a
 payment completed does not add it again; refunds and voids reverse the total
-while retaining the payment record.
+while retaining the payment record. Multiple partial payments are supported,
+but a payment cannot exceed the remaining bill balance; the bill is locked
+while that balance is checked and the payment is recorded.
+Draft supplier bills do not affect the general ledger. Marking a bill as
+received posts its expense, recoverable tax, and accounts-payable entry; edits
+remain available only while it is a draft.
+Purchase orders, receiving records, and supplier credit notes are not currently
+supported and are not part of initial-data migration packages.
 
 ### Docker
 
@@ -212,10 +272,16 @@ initializing an empty database.
 - Company-scoped user access and role management for administrators (see [`USER_ACCESS.md`](USER_ACCESS.md)).
 - Double-entry journals, a general ledger, fiscal years, and filtered accounting
   reports with before- and after-closing trial balances and PDF downloads.
+  Fiscal-year closing entries are calculated from income movements dated within
+  the selected year.
 - The company dashboard summarizes fiscal-year-to-date revenue and net profit,
   plus current general-ledger cash, tax payable, accounts receivable, and
   accounts payable balances.
-- Tax agencies, codes, filing periods, calculations, and reconciliation.
+- Tax agencies, codes, filing periods, calculations, and reconciliation. The
+  company tax-province default is Quebec; a customer or vendor province takes
+  precedence when present. Filing periods are entered as date ranges; filing
+  records the prepared return and payment but does not transmit a return to a
+  government agency.
 - Bank reconciliation, transfers, cheques, and credit-card charges.
 - Investment accounts, dated position valuations, performance history, and
   recorded transfers (see [`INVESTMENTS.md`](INVESTMENTS.md)).
@@ -232,8 +298,11 @@ full restart: restart the application, sign in with the recreated administrator
 account, then validate and import into the empty dataset. A company activity
 reset is independent. Initial-data packages are not backups or restores and
 contain only the supported accounting records documented in
-[`INITIAL_DATA_MIGRATION_V1.md`](INITIAL_DATA_MIGRATION_V1.md). The import
-page and its documentation provide a downloadable, validated v1 example ZIP.
+[`INITIAL_DATA_MIGRATION_V4.md`](INITIAL_DATA_MIGRATION_V4.md); v1 through v3
+remain supported for compatibility. The import page provides downloadable
+examples for all four versions.
+Restart from scratch also deletes custom database tables and reinstalls only
+the application schema; it is not a way to preserve custom database objects.
 
 Administrators can grant or revoke company membership and set company-specific
 roles from **Administration / Company users**. See
@@ -268,7 +337,10 @@ measurements are displayed in B, KiB, MiB, GiB, TiB, or PiB as appropriate.
 - [`INVESTMENTS.md`](INVESTMENTS.md) — investment account setup, valuation snapshots, CSV imports, transfers, and currency handling.
 - [`ARCHITECTURE.md`](../ARCHITECTURE.md) — application layers, database setup, and schema lifecycle.
 - [`SCHEMA_VERSIONING.md`](SCHEMA_VERSIONING.md) — schema update and migration procedure.
-- [`INITIAL_DATA_MIGRATION_V1.md`](INITIAL_DATA_MIGRATION_V1.md) — initial-data import package contract.
+- [`INITIAL_DATA_MIGRATION_V4.md`](INITIAL_DATA_MIGRATION_V4.md) — current initial-data import package contract, including immutable configured-tax snapshots.
+- [`INITIAL_DATA_MIGRATION_V3.md`](INITIAL_DATA_MIGRATION_V3.md) — v3 compatibility package contract, including credit notes.
+- [`INITIAL_DATA_MIGRATION_V2.md`](INITIAL_DATA_MIGRATION_V2.md) — v2 compatibility package contract.
+- [`INITIAL_DATA_MIGRATION_V1.md`](INITIAL_DATA_MIGRATION_V1.md) — legacy initial-data package contract retained for compatibility.
 - [`USER_ACCESS.md`](USER_ACCESS.md) — company membership management, current role limits, and future role design.
 
 ## Schema maintenance

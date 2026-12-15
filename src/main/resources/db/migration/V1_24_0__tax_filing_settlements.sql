@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.
+-- Adds auditable partial tax payments and refunds and repairs legacy paid statuses.

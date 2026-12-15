@@ -15,8 +15,9 @@
                         <span th:text="#{nav.reconcile}">Reconcile</span>:
                         <span th:text="${account.accountNumber + ' - ' + account.accountName}">1001 - Bank</span>
                     </h3>
-                    <a th:href="@{/reconcile}" class="btn btn-sm btn-outline-secondary">
-                        <i class="bi bi-arrow-left"></i> <span th:text="#{btn.back}">Back</span>
+                    <a th:href="@{/reconcile}" class="btn btn-sm btn-outline-secondary"
+                       th:title="#{btn.back}" th:attr="aria-label=#{btn.back}">
+                        <i class="bi bi-arrow-left" aria-hidden="true"></i>
                     </a>
                 </div>
             </div>
@@ -25,7 +26,9 @@
                 <div class="d-flex justify-content-between align-items-center mb-3">
                     <h5 class="mb-0" th:text="#{reconcile.import.title}">Import a bank statement</h5>
                     <a class="btn btn-sm btn-outline-secondary" th:href="@{/reconcile/rules}"
-                       th:text="#{reconcile.rules.manage}">Manage rules</a>
+                       th:title="#{reconcile.rules.manage}" th:attr="aria-label=#{reconcile.rules.manage}">
+                        <i class="bi bi-gear" aria-hidden="true"></i>
+                    </a>
                 </div>
                 <form th:action="@{/reconcile/account/{id}/import(id=${account.id})}" method="post"
                       enctype="multipart/form-data" class="row g-2 align-items-end">
@@ -35,7 +38,11 @@
                         <input class="form-control" type="file" id="statementFile" name="file" accept=".csv,.ofx,.qfx" required>
                     </div>
                     <div class="col-md-3">
-                        <button type="submit" class="btn btn-primary w-100" th:text="#{reconcile.import.submit}">Import</button>
+                        <button type="submit" class="btn btn-primary w-100"
+                                th:title="#{reconcile.import.submit}"
+                                th:attr="aria-label=#{reconcile.import.submit}">
+                            <i class="bi bi-upload" aria-hidden="true"></i>
+                        </button>
                     </div>
                 </form>
             </div>
@@ -49,6 +56,7 @@
                             <th th:text="#{table.description}">Description</th>
                             <th class="text-end" th:text="#{table.amount}">Amount</th>
                             <th th:text="#{reconcile.category.suggestion}">Suggested category</th>
+                            <th th:text="#{reconcile.match}">Journal match</th>
                             <th th:text="#{reconcile.category.status}">Review</th>
                         </tr></thead>
                         <tbody>
@@ -58,18 +66,56 @@
                             <td class="text-end" th:text="${#numbers.formatDecimal(transaction.amount, 1, 2)}">0.00</td>
                             <td th:text="${transaction.suggestedCategory == null ? '—' : transaction.suggestedCategory.accountNumber + ' - ' + transaction.suggestedCategory.accountName}">—</td>
                             <td>
+                                <span th:if="${transaction.matchedJournalEntry != null}"
+                                      th:text="${transaction.matchedJournalEntry.journal.journalNumber}">GJ-1</span>
+                                <form th:if="${transaction.matchedJournalEntry == null and !transaction.reconciled}"
+                                      th:action="@{/reconcile/transactions/{id}/match(id=${transaction.id})}"
+                                      method="post" class="d-flex gap-1">
+                                    <input th:if="${_csrf != null}" type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
+                                    <input type="hidden" name="accountId" th:value="${account.id}">
+                                    <select name="journalEntryId" class="form-select form-select-sm" required>
+                                        <option value="" th:text="#{reconcile.match.choose}">Choose entry</option>
+                                        <option th:each="entry : ${journalEntries}" th:value="${entry.id}"
+                                                th:text="${entry.journal.journalNumber + ' · ' + #numbers.formatDecimal(entry.debit - entry.credit, 1, 2)}">
+                                            GJ-1 · 0.00
+                                        </option>
+                                    </select>
+                                    <button class="btn btn-sm btn-success" type="submit"
+                                            th:title="#{reconcile.match}" th:attr="aria-label=#{reconcile.match}">
+                                        <i class="bi bi-link-45deg" aria-hidden="true"></i>
+                                    </button>
+                                </form>
+                                <label th:if="${transaction.matchedJournalEntry != null and !transaction.reconciled}"
+                                       class="d-flex align-items-center gap-1">
+                                    <input type="checkbox" name="transactionIds" form="reconcileForm"
+                                           th:value="${transaction.id}" class="form-check-input bank-transaction-select"
+                                           th:data-amount="${transaction.amount}"
+                                           th:data-entry-id="${transaction.matchedJournalEntry.id}"
+                                           th:data-entry-date="${transaction.transactionDate}">
+                                    <span class="visually-hidden" th:text="#{reconcile.transaction.select}">
+                                        Select transaction
+                                    </span>
+                                </label>
+                                <span th:if="${transaction.reconciled}" class="text-success"
+                                      th:text="#{reconcile.transaction.reconciled}">Reconciled</span>
+                            </td>
+                            <td>
                                 <form th:if="${transaction.suggestedCategory != null and !transaction.categoryReviewed}"
                                       th:action="@{/reconcile/transactions/{id}/review-category(id=${transaction.id})}" method="post">
                                     <input th:if="${_csrf != null}" type="hidden" th:name="${_csrf.parameterName}" th:value="${_csrf.token}">
                                     <input type="hidden" name="accountId" th:value="${account.id}">
-                                    <button class="btn btn-sm btn-outline-primary" type="submit" th:text="#{reconcile.category.review}">Confirm</button>
+                                    <button class="btn btn-sm btn-outline-primary" type="submit"
+                                            th:title="#{reconcile.category.review}"
+                                            th:attr="aria-label=#{reconcile.category.review}">
+                                        <i class="bi bi-check-lg" aria-hidden="true"></i>
+                                    </button>
                                 </form>
                                 <span th:if="${transaction.categoryReviewed}" class="text-success" th:text="#{reconcile.category.reviewed}">Reviewed</span>
                                 <span th:if="${transaction.suggestedCategory == null}" class="text-muted" th:text="#{reconcile.category.noSuggestion}">No suggestion</span>
                             </td>
                         </tr>
                         <tr th:if="${#lists.isEmpty(bankTransactions)}">
-                            <td colspan="5" class="text-center text-muted py-3" th:text="#{reconcile.import.empty}">No imported transactions.</td>
+                            <td colspan="6" class="text-center text-muted py-3" th:text="#{reconcile.import.empty}">No imported transactions.</td>
                         </tr>
                         </tbody>
                     </table>
@@ -89,8 +135,12 @@
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{reconcile.beginBalance}">Opening balance</label>
-                            <input type="text" class="form-control bg-light"
+                            <input type="text" class="form-control bg-light" id="openingBalanceDisplay"
                                    th:value="${#numbers.formatCurrency(openingBalance)}" readonly>
+                            <small id="openingBalanceError" class="text-danger" hidden
+                                   th:text="#{reconcile.openingBalanceError}">
+                                Could not load the opening balance for this statement date.
+                            </small>
                         </div>
                         <div class="col-md-4">
                             <label class="form-label" th:text="#{reconcile.statementEndingBalance}">Statement ending balance</label>
@@ -113,7 +163,10 @@
                             <tr>
                                 <th>
                                     <button type="button" class="btn btn-link btn-sm p-0" id="toggleAllEntries"
-                                            th:text="#{reconcile.selectAll}">Select all</button>
+                                            th:title="#{reconcile.selectAll}"
+                                            th:attr="aria-label=#{reconcile.selectAll}">
+                                        <i class="bi bi-check-square" aria-hidden="true"></i>
+                                    </button>
                                 </th>
                                 <th th:text="#{table.date}">Date</th>
                                 <th th:text="#{table.journalNumber}">Journal #</th>
@@ -166,7 +219,9 @@
                         </div>
                         <div class="col-md-4 text-end">
                             <button type="submit" class="btn btn-primary px-4" id="btnFinish" disabled
-                                    th:text="#{reconcile.finish}">Finish reconciliation</button>
+                                    th:title="#{reconcile.finish}" th:attr="aria-label=#{reconcile.finish}">
+                                <i class="bi bi-check-lg" aria-hidden="true"></i>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -176,13 +231,13 @@
 </div>
 
 <script th:inline="javascript">
-    const openingBalance = /*[[${openingBalance}]]*/ 0;
+    let openingBalance = /*[[${openingBalance}]]*/ 0;
     const selectAllLabel = /*[[#{reconcile.selectAll}]]*/ 'Select all';
     const deselectAllLabel = /*[[#{reconcile.deselectAll}]]*/ 'Deselect all';
 
     function updateDateEligibility() {
         const statementDate = document.getElementById('statementDate').value;
-        document.querySelectorAll('.journal-entry-select').forEach(function (checkbox) {
+        document.querySelectorAll('.journal-entry-select, .bank-transaction-select').forEach(function (checkbox) {
             const cannotSelect = !statementDate || checkbox.dataset.entryDate > statementDate;
             if (cannotSelect) {
                 checkbox.checked = false;
@@ -192,17 +247,23 @@
     }
 
     function updateSummary() {
-        let transactionTotal = 0;
+        const selectedEntries = new Map();
         document.querySelectorAll('.journal-entry-select:checked:not(:disabled)').forEach(function (checkbox) {
-            transactionTotal += Number.parseFloat(checkbox.dataset.amount) || 0;
+            selectedEntries.set(checkbox.value, Number.parseFloat(checkbox.dataset.amount) || 0);
         });
+        document.querySelectorAll('.bank-transaction-select:checked:not(:disabled)').forEach(function (checkbox) {
+            selectedEntries.set(checkbox.dataset.entryId, Number.parseFloat(checkbox.dataset.amount) || 0);
+        });
+        const transactionTotal = Array.from(selectedEntries.values())
+            .reduce(function (total, amount) { return total + amount; }, 0);
 
         const expectedEnding = openingBalance + transactionTotal;
         const endingInput = document.getElementById('statementEndingBalance');
         const statementEnding = Number.parseFloat(endingInput.value);
         const difference = Number.isFinite(statementEnding) ? expectedEnding - statementEnding : Number.NaN;
 
-        document.getElementById('calculatedBalance').textContent = formatCurrency(expectedEnding);
+        document.getElementById('calculatedBalance').textContent = Number.isFinite(expectedEnding)
+            ? formatCurrency(expectedEnding) : '—';
         const differenceText = document.getElementById('differenceText');
         differenceText.textContent = Number.isFinite(difference) ? formatCurrency(difference) : '—';
         const balanced = Number.isFinite(difference) && Math.abs(difference) < 0.001;
@@ -214,12 +275,44 @@
         const allSelected = eligibleEntries.length > 0 && eligibleEntries.every(function (checkbox) {
             return checkbox.checked;
         });
-        toggleAllButton.textContent = allSelected ? deselectAllLabel : selectAllLabel;
+        const toggleLabel = allSelected ? deselectAllLabel : selectAllLabel;
+        toggleAllButton.title = toggleLabel;
+        toggleAllButton.setAttribute('aria-label', toggleLabel);
         toggleAllButton.disabled = eligibleEntries.length === 0;
     }
 
     function formatCurrency(amount) {
         return new Intl.NumberFormat(undefined, {style: 'currency', currency: 'CAD'}).format(amount);
+    }
+
+    async function loadOpeningBalance() {
+        const statementDate = document.getElementById('statementDate').value;
+        const error = document.getElementById('openingBalanceError');
+        const display = document.getElementById('openingBalanceDisplay');
+        if (!statementDate) {
+            openingBalance = Number.NaN;
+            display.value = '—';
+            error.hidden = false;
+            updateSummary();
+            return;
+        }
+        try {
+            const response = await fetch(`/reconcile/account/${document.querySelector('[name="accountId"]').value}/opening-balance?statementDate=${encodeURIComponent(statementDate)}`);
+            if (!response.ok) {
+                throw new Error('Opening balance request failed');
+            }
+            openingBalance = Number(await response.json());
+            if (!Number.isFinite(openingBalance)) {
+                throw new Error('Opening balance response was invalid');
+            }
+            display.value = formatCurrency(openingBalance);
+            error.hidden = true;
+        } catch (exception) {
+            openingBalance = Number.NaN;
+            display.value = '—';
+            error.hidden = false;
+        }
+        updateSummary();
     }
 
     document.addEventListener('DOMContentLoaded', function () {
@@ -236,7 +329,7 @@
         });
         document.getElementById('statementDate').addEventListener('change', function () {
             updateDateEligibility();
-            updateSummary();
+            loadOpeningBalance();
         });
         updateDateEligibility();
         updateSummary();

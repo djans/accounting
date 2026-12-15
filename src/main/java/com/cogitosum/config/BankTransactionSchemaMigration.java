@@ -20,6 +20,7 @@ public class BankTransactionSchemaMigration implements CommandLineRunner {
             new ColumnDefinition("company_id", "BIGINT NULL"),
             new ColumnDefinition("reconciled", "BOOLEAN NOT NULL DEFAULT FALSE"),
             new ColumnDefinition("reconciliation_session_id", "BIGINT NULL"),
+            new ColumnDefinition("matched_journal_entry_id", "BIGINT NULL"),
             new ColumnDefinition("reference", "VARCHAR(500) NULL"),
             new ColumnDefinition("source_hash", "VARCHAR(64) NULL"),
             new ColumnDefinition("source_row_hash", "VARCHAR(64) NULL")
@@ -59,8 +60,11 @@ public class BankTransactionSchemaMigration implements CommandLineRunner {
         ensureIndex("idx_bank_transactions_source_hash",
                 "(`company_id`, `bank_account_id`, `source_hash`)");
         ensureIndex("idx_bank_transactions_session", "(`reconciliation_session_id`)");
+        ensureUniqueIndex("uk_bank_transactions_matched_journal_entry", "(`matched_journal_entry_id`)");
         ensureForeignKey("reconciliation_session_id", "fk_bank_transactions_session",
                 "bank_reconciliation_sessions");
+        ensureForeignKey("matched_journal_entry_id", "fk_bank_transactions_matched_entry",
+                "journal_entries");
     }
 
     private void backfillHashes() {
@@ -143,6 +147,12 @@ public class BankTransactionSchemaMigration implements CommandLineRunner {
     private void ensureIndex(String index, String columns) {
         if (!indexExists(index)) {
             jdbcTemplate.execute("ALTER TABLE `bank_transactions` ADD KEY `" + index + "` " + columns);
+        }
+    }
+
+    private void ensureUniqueIndex(String index, String columns) {
+        if (!indexExists(index)) {
+            jdbcTemplate.execute("ALTER TABLE `bank_transactions` ADD UNIQUE KEY `" + index + "` " + columns);
         }
     }
 

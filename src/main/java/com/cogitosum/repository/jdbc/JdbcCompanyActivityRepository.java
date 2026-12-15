@@ -61,7 +61,9 @@ public abstract class JdbcCompanyActivityRepository implements CompanyActivityRe
                 WHERE snapshot_id IN (SELECT id FROM investment_snapshots WHERE company_id = ?)
                 """, companyId);
         jdbcTemplate.update("DELETE FROM investment_snapshots WHERE company_id = ?", companyId);
+        jdbcTemplate.update("DELETE FROM tax_filing_settlements WHERE company_id = ?", companyId);
         jdbcTemplate.update("DELETE FROM tax_filing_periods WHERE company_id = ?", companyId);
+        jdbcTemplate.update("DELETE FROM fiscal_year_audit_events WHERE company_id = ?", companyId);
         jdbcTemplate.update("DELETE FROM fiscal_years WHERE company_id = ?", companyId);
         resetBankReconciliation(companyId);
         jdbcTemplate.update("DELETE FROM general_journals WHERE company_id = ?", companyId);

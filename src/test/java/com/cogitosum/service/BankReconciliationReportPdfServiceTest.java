@@ -3,6 +3,7 @@ package com.cogitosum.service;
 import com.cogitosum.entity.BankReconciliationLine;
 import com.cogitosum.entity.BankReconciliationLineType;
 import com.cogitosum.entity.BankReconciliationSession;
+import com.cogitosum.entity.BankReconciliationStatus;
 import com.cogitosum.entity.ChartOfAccount;
 import com.cogitosum.entity.Company;
 import com.cogitosum.repository.BankReconciliationLineRepository;
@@ -57,10 +58,47 @@ class BankReconciliationReportPdfServiceTest {
             assertTrue(text.contains("Transfer"));
             assertTrue(text.contains("TRANSFER-15"), text);
             assertTrue(text.contains("25,000.00"));
+            assertTrue(text.contains("BANK STATEMENT PAYEE"), text);
+            assertTrue(text.contains("FIT-STATEMENT-15"), text);
             assertTrue(text.contains("Clr"));
             assertTrue(text.contains("X"));
         }
     }
+
+    @Test
+    void reopenedReportRetainsReopenAuditAndSourceDocumentDetails() throws Exception {
+            org.springframework.context.i18n.LocaleContextHolder.setLocale(Locale.US);
+            BankReconciliationSession session = session();
+            session.setStatus(BankReconciliationStatus.REOPENED);
+            session.setReopenedAt(LocalDate.of(2026, 10, 3).atStartOfDay());
+            session.setReopenedBy("accountant@example.com");
+            session.setReopenReason("Statement correction");
+            Company company = new Company();
+            company.setLegalName("CogitoSum Inc.");
+            BankReconciliationLine line = line();
+            line.setTransactionType(BankReconciliationLineType.PAYMENT);
+            line.setSourceDocumentType("PAYMENT");
+            line.setSourceDocumentId(77L);
+            line.setSourceStatusBefore("PENDING");
+            when(companyContext.requireCompanyId()).thenReturn(7L);
+            when(companyContext.requireCompany()).thenReturn(company);
+            when(sessions.findByIdAndCompanyId(31L, 7L)).thenReturn(Optional.of(session));
+            when(lines.findBySessionIdOrderByTransactionDateAscIdAsc(31L)).thenReturn(List.of(line));
+
+            BankReconciliationReportPdfService service = new BankReconciliationReportPdfService(
+                    sessions, lines, reconciliationService, companyContext, messages);
+            var report = service.getPdfReport(31L).orElseThrow();
+
+            try (var document = Loader.loadPDF(report.content())) {
+                String text = new PDFTextStripper().getText(document);
+                assertTrue(text.contains("Reopened"), text);
+                assertTrue(text.contains("accountant@example.com"), text);
+                assertTrue(text.contains("Statement correction"), text);
+                assertTrue(text.contains("Customer payment"), text);
+                assertTrue(text.contains("77"), text);
+                assertTrue(text.contains("PENDING"), text);
+            }
+        }
 
     @Test
     void reportReconstructsDetailsForAnOlderReconciliation() throws Exception {
@@ -109,12 +147,27 @@ class BankReconciliationReportPdfServiceTest {
         line.setName("Term Deposit");
         line.setDescription("Transfer from 1001 to 1440");
         line.setAmount(new BigDecimal("-25000.00"));
+        line.setStatementTransactionDate(LocalDate.of(2026, 9, 8));
+        line.setStatementDescription("BANK STATEMENT PAYEE");
+        line.setStatementReference("FIT-STATEMENT-15");
+        line.setStatementAmount(new BigDecimal("-25000.00"));
         return line;
     }
 
     private static StaticMessageSource messages() {
         StaticMessageSource source = new StaticMessageSource();
         source.addMessage("reconcile.report.title", Locale.US, "Reconciliation Detail");
+        source.addMessage("reconcile.reports.status.completed", Locale.US, "Completed");
+        source.addMessage("reconcile.reports.status.reopened", Locale.US, "Reopened");
+        source.addMessage("reconcile.report.sessionStatus", Locale.US, "Reconciliation status: {0}");
+        source.addMessage("reconcile.report.reopened", Locale.US, "Reopened on {0} by {1}. Reason: {2}");
+        source.addMessage("reconcile.report.statementSource", Locale.US,
+                "Statement: {0} | reference: {1} | {2} | amount: {3}");
+        source.addMessage("reconcile.report.sourceDocument", Locale.US,
+                "Source document: {0} #{1}; status before reconciliation: {2}");
+        source.addMessage("reconcile.report.sourceType.customerPayment", Locale.US, "Customer payment");
+        source.addMessage("reconcile.report.sourceType.supplierPayment", Locale.US, "Supplier payment");
+        source.addMessage("reconcile.report.sourceType.cheque", Locale.US, "Cheque");
         source.addMessage("reconcile.report.periodEnding", Locale.US, "Period Ending {0}");
         source.addMessage("reconcile.report.type", Locale.US, "Type");
         source.addMessage("reconcile.report.date", Locale.US, "Date");

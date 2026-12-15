@@ -34,12 +34,6 @@
                         <input class="form-control" id="mysqlSourceUsername" type="text" readonly
                                th:value="${mysqlSourceUsername}"/>
                     </div>
-                    <div class="mb-3">
-                        <label class="form-label" for="mysqlSourcePassword"
-                               th:text="#{database.setup.password}">Password</label>
-                        <input class="form-control" id="mysqlSourcePassword" type="password" readonly
-                               autocomplete="off" th:value="${mysqlSourcePassword}"/>
-                    </div>
                     <p class="text-muted" th:text="#{database.engineMigration.sqlitePathHelp}">
                         The path is on the computer running this application.
                     </p>
@@ -55,7 +49,10 @@
                         </div>
                         <div th:replace="~{admin/fragments/database-migrate-confirmation :: fields}"></div>
                         <button type="submit" class="btn-portal btn-danger"
-                                th:text="#{database.engineMigration.submit}">Migrate to SQLite</button>
+                                data-bs-toggle="tooltip" th:title="#{database.engineMigration.submit}"
+                                th:aria-label="#{database.engineMigration.submit}">
+                            <i class="bi bi-arrow-left-right" aria-hidden="true"></i>
+                        </button>
                     </form>
                 </div>
                 <div th:if="${sourceDatabaseType == 'sqlite'}">
@@ -89,12 +86,22 @@
                         </div>
                         <div th:replace="~{admin/fragments/database-migrate-confirmation :: fields}"></div>
                         <button type="submit" class="btn-portal btn-danger"
-                                th:text="#{database.engineMigration.submit}">Migrate to MySQL</button>
+                                data-bs-toggle="tooltip" th:title="#{database.engineMigration.submit}"
+                                th:aria-label="#{database.engineMigration.submit}">
+                            <i class="bi bi-arrow-left-right" aria-hidden="true"></i>
+                        </button>
                     </form>
                 </div>
             </div>
         </section>
     </main>
 </div>
+<script>
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) {
+        if (window.bootstrap && window.bootstrap.Tooltip) {
+            new window.bootstrap.Tooltip(element);
+        }
+    });
+</script>
 </body>
 </html>

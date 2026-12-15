@@ -1,6 +1,7 @@
 package com.cogitosum.service;
 
 import com.cogitosum.entity.ChartOfAccount;
+import com.cogitosum.entity.AccountCategory;
 import com.cogitosum.entity.AccountType;
 import com.cogitosum.entity.JournalStatus;
 import com.cogitosum.repository.ChartOfAccountRepository;
@@ -34,8 +35,10 @@ public class ChartOfAccountService {
     @Transactional
     public ChartOfAccount createAccount(ChartOfAccount account) {
         Long companyId = companyContext.requireCompanyId();
+        normalizeCurrency(account);
+        account.setBankStatementAccountIdHash(configuredBankStatementAccountHash(account));
         companyContext.assignCurrentCompany(account);
-        account.setParentAccount(resolveParentAccount(account.getParentAccount(), companyId));
+        account.setParentAccount(resolveParentAccount(account.getParentAccount(), companyId, null));
         ChartOfAccount saved = chartOfAccountRepository.save(account);
         // Every new account gets a matching GL row so journal posting can find it.
         generalLedgerService.createLedgerAccount(saved);
@@ -44,10 +47,16 @@ public class ChartOfAccountService {
 
     @Transactional
     public ChartOfAccount updateAccount(Long id, ChartOfAccount account) {
+        return updateAccount(id, account, false);
+    }
+
+    @Transactional
+    public ChartOfAccount updateAccount(Long id, ChartOfAccount account, boolean clearBankStatementAccountId) {
         Long companyId = companyContext.requireCompanyId();
         Optional<ChartOfAccount> existingAccount = chartOfAccountRepository.findByIdAndCompanyId(id, companyId);
         if (existingAccount.isPresent()) {
             ChartOfAccount acc = existingAccount.get();
+            normalizeCurrency(account);
             if (account.getAccountNumber() == null || account.getAccountNumber().isBlank()) {
                 throw new IllegalArgumentException("Account number is required");
             }
@@ -62,10 +71,18 @@ public class ChartOfAccountService {
             acc.setCategory(account.getCategory());
             acc.setDescription(account.getDescription());
             acc.setActive(account.getActive());
-            acc.setParentAccount(resolveParentAccount(account.getParentAccount(), companyId));
+            acc.setParentAccount(resolveParentAccount(account.getParentAccount(), companyId, id));
             acc.setCurrency(account.getCurrency());
             acc.setOpeningBalance(account.getOpeningBalance());
             acc.setOpeningBalanceDate(account.getOpeningBalanceDate());
+            if (clearBankStatementAccountId) {
+                acc.setBankStatementAccountIdHash(null);
+            } else if (account.getBankStatementAccountId() != null
+                    && !account.getBankStatementAccountId().isBlank()) {
+                acc.setBankStatementAccountIdHash(configuredBankStatementAccountHash(account));
+            } else if (account.getCategory() != AccountCategory.BANK) {
+                acc.setBankStatementAccountIdHash(null);
+            }
             return chartOfAccountRepository.save(acc);
         }
         return null;
@@ -124,17 +141,56 @@ public class ChartOfAccountService {
     @Transactional
     public void deleteAccount(Long id) {
         chartOfAccountRepository.findByIdAndCompanyId(id, companyContext.requireCompanyId())
-                .ifPresent(chartOfAccountRepository::delete);
+                .ifPresent(account -> {
+                    account.setActive(false);
+                    chartOfAccountRepository.save(account);
+                });
     }
 
-    private ChartOfAccount resolveParentAccount(ChartOfAccount parent, Long companyId) {
+    private ChartOfAccount resolveParentAccount(ChartOfAccount parent, Long companyId, Long accountId) {
         if (parent == null) {
             return null;
         }
         if (parent.getId() == null) {
             throw new IllegalArgumentException("Parent account is invalid");
         }
-        return chartOfAccountRepository.findByIdAndCompanyId(parent.getId(), companyId)
+        ChartOfAccount resolved = chartOfAccountRepository.findByIdAndCompanyId(parent.getId(), companyId)
                 .orElseThrow(() -> new IllegalArgumentException("Parent account not found"));
+        java.util.Set<Long> visited = new java.util.HashSet<>();
+        ChartOfAccount ancestor = resolved;
+        while (ancestor != null && ancestor.getId() != null && visited.add(ancestor.getId())) {
+            if (ancestor.getId().equals(accountId)) {
+                throw new IllegalArgumentException("Parent account would create a cycle");
+            }
+            ancestor = ancestor.getParentAccount();
+        }
+        return resolved;
+    }
+
+    private void normalizeCurrency(ChartOfAccount account) {
+        String currency = account.getCurrency();
+        if (currency == null || currency.isBlank()) {
+            account.setCurrency("CAD");
+            return;
+        }
+        if (!"CAD".equalsIgnoreCase(currency.trim())) {
+            throw new IllegalArgumentException("Only CAD accounts are supported");
+        }
+        account.setCurrency("CAD");
+    }
+
+    private String configuredBankStatementAccountHash(ChartOfAccount account) {
+        String accountId = account.getBankStatementAccountId();
+        if (accountId == null || accountId.isBlank()) {
+            return null;
+        }
+        if (account.getCategory() != AccountCategory.BANK) {
+            throw new IllegalArgumentException("Only bank accounts can have a statement account identifier");
+        }
+        String cleaned = accountId.trim();
+        if (cleaned.length() > 255) {
+            throw new IllegalArgumentException("The statement account identifier cannot exceed 255 characters");
+        }
+        return BankStatementAccountIdentity.hash(cleaned);
     }
 }

@@ -48,7 +48,7 @@ class DatabaseEngineMigrationWebControllerTest {
         when(migrationService.getSourceDatabaseType()).thenReturn("mysql");
         when(migrationService.getSourceMysqlConnectionDetails()).thenReturn(
                 new MysqlConnectionDetails(
-                        "jdbc:mysql://db.example.test:3306/accounting", "acct_admin", "super-secret"));
+                        "jdbc:mysql://db.example.test:3306/accounting", "acct_admin"));
         Authentication admin = org.mockito.Mockito.mock(Authentication.class);
         when(admin.isAuthenticated()).thenReturn(true);
         doReturn(java.util.List.of(new SimpleGrantedAuthority("ROLE_SUPER_ADMIN"))).when(admin).getAuthorities();
@@ -63,8 +63,14 @@ class DatabaseEngineMigrationWebControllerTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
                         "value=\"jdbc:mysql://db.example.test:3306/accounting\"")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("value=\"acct_admin\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("mysqlSourcePassword"))))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
-                        "id=\"mysqlSourcePassword\" type=\"password\"")))
+                        "data-bs-toggle=\"tooltip\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "aria-label=\"Migrate and replace destination\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("Migrate to SQLite"))))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("sqlitePath")));
     }
 

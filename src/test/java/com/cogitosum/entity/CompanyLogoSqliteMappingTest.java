@@ -57,6 +57,85 @@ class CompanyLogoSqliteMappingTest {
         }
     }
 
+    @Test
+    void loadsInvoiceTemplateBinaryContentWithSqliteDialect() throws Exception {
+        Path databaseFile = temporaryDirectory.resolve("invoice-template.sqlite");
+        String jdbcUrl = "jdbc:sqlite:" + databaseFile.toString().replace('\\', '/');
+        initializeDatabase(jdbcUrl, new byte[] {0x12});
+        byte[] templateData = {0x12, 0x34, 0x56, 0x78};
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement("""
+                     INSERT INTO invoice_templates (
+                         id, company_id, name, language_tag, original_filename, template_data, created_at
+                     ) VALUES ('sqlite-template', 1, 'Test', 'en', 'test.docx', ?,
+                         '2026-01-01 00:00:00')
+                     """)) {
+            statement.setBytes(1, templateData);
+            statement.executeUpdate();
+        }
+
+        StandardServiceRegistry registry = new StandardServiceRegistryBuilder()
+                .applySetting("hibernate.connection.driver_class", "org.sqlite.JDBC")
+                .applySetting("hibernate.connection.url", jdbcUrl)
+                .applySetting("hibernate.dialect", "org.hibernate.community.dialect.SQLiteDialect")
+                .applySetting("hibernate.physical_naming_strategy",
+                        "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy")
+                .applySetting("hibernate.hbm2ddl.auto", "none")
+                .build();
+
+        try (SessionFactory sessionFactory = new MetadataSources(registry)
+                .addAnnotatedClass(Company.class)
+                .addAnnotatedClass(InvoiceTemplate.class)
+                .buildMetadata()
+                .buildSessionFactory();
+             var session = sessionFactory.openSession()) {
+            InvoiceTemplate template = session.find(InvoiceTemplate.class, "sqlite-template");
+
+            assertNotNull(template);
+            assertArrayEquals(templateData, template.getTemplateData());
+        } finally {
+            StandardServiceRegistryBuilder.destroy(registry);
+        }
+    }
+
+    @Test
+    void loadsFinalInvoicePdfBinaryContentWithSqliteDialect() throws Exception {
+        Path databaseFile = temporaryDirectory.resolve("invoice-final-pdf.sqlite");
+        String jdbcUrl = "jdbc:sqlite:" + databaseFile.toString().replace('\\', '/');
+        initializeDatabase(jdbcUrl, new byte[] {0x12});
+        byte[] pdfData = {0x25, 0x50, 0x44, 0x46};
+        try (Connection connection = DriverManager.getConnection(jdbcUrl);
+             PreparedStatement statement = connection.prepareStatement("""
+                     INSERT INTO invoice_final_pdfs (invoice_id, pdf_data, created_at)
+                     VALUES (1, ?, '2026-01-01 00:00:00')
+                     """)) {
+            statement.setBytes(1, pdfData);
+            statement.executeUpdate();
+        }
+
+        StandardServiceRegistry registry = new StandardServiceRegistryBuilder()
+                .applySetting("hibernate.connection.driver_class", "org.sqlite.JDBC")
+                .applySetting("hibernate.connection.url", jdbcUrl)
+                .applySetting("hibernate.dialect", "org.hibernate.community.dialect.SQLiteDialect")
+                .applySetting("hibernate.physical_naming_strategy",
+                        "org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy")
+                .applySetting("hibernate.hbm2ddl.auto", "none")
+                .build();
+
+        try (SessionFactory sessionFactory = new MetadataSources(registry)
+                .addAnnotatedClass(InvoiceFinalPdf.class)
+                .buildMetadata()
+                .buildSessionFactory();
+             var session = sessionFactory.openSession()) {
+            InvoiceFinalPdf storedPdf = session.find(InvoiceFinalPdf.class, 1L);
+
+            assertNotNull(storedPdf);
+            assertArrayEquals(pdfData, storedPdf.getPdfData());
+        } finally {
+            StandardServiceRegistryBuilder.destroy(registry);
+        }
+    }
+
     private void initializeDatabase(String jdbcUrl, byte[] logo) throws Exception {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
         dataSource.setDriverClassName("org.sqlite.JDBC");

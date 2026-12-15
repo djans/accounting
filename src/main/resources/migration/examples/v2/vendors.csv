@@ -1,0 +1,2 @@
+source_id,name,email,business_name,address,city,province,postal_code,country,business_number,gst_number,qst_number
+vendor-001,Sample Vendor,vendor@example.test,Sample Vendor Ltd,2 Main Street,Toronto,ON,M2M 2M2,Canada,,,

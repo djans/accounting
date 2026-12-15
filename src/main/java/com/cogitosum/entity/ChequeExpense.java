@@ -14,6 +14,10 @@ public class ChequeExpense {
     @Column(nullable = false, precision = 19, scale = 2) private BigDecimal amount;
     @Column(length = 500) private String memo;
     @ManyToOne(fetch = FetchType.EAGER) private Customer customerJob;
+    @OneToMany(mappedBy = "chequeExpense", cascade = CascadeType.ALL, orphanRemoval = true,
+            fetch = FetchType.EAGER)
+    @OrderBy("id ASC")
+    private java.util.List<TaxDocumentLine> taxLines = new java.util.ArrayList<>();
 
     public Long getId() { return id; }
     public WrittenCheque getCheque() { return cheque; }
@@ -28,4 +32,11 @@ public class ChequeExpense {
     public void setMemo(String value) { memo = value; }
     public Customer getCustomerJob() { return customerJob; }
     public void setCustomerJob(Customer value) { customerJob = value; }
+    public java.util.List<TaxDocumentLine> getTaxLines() { return taxLines; }
+    public void setTaxLines(java.util.List<TaxDocumentLine> value) {
+        taxLines.clear();
+        if (value != null) {
+            taxLines.addAll(value);
+        }
+    }
 }

@@ -4,6 +4,8 @@ import com.cogitosum.entity.*;
 import com.cogitosum.repository.BillRepository;
 import com.cogitosum.repository.ChartOfAccountRepository;
 import com.cogitosum.repository.VendorRepository;
+import com.cogitosum.repository.CreditCardChargeRepository;
+import com.cogitosum.repository.WrittenChequeRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,16 +37,29 @@ public class BillService {
     private TaxCodeService taxCodeService;
 
     @Autowired
+    private TaxCalculationService taxCalculationService;
+
+    @Autowired
     private VendorRepository vendorRepository;
 
     @Autowired
     private ChartOfAccountRepository accountRepository;
 
     @Autowired
+    private CreditCardChargeRepository creditCardChargeRepository;
+
+    @Autowired
+    private WrittenChequeRepository writtenChequeRepository;
+
+    @Autowired
     private CurrentCompanyContext companyContext;
 
     public List<TaxRegime> getRegimes() {
-        return invoiceService.getRegimes();
+        return taxCodeService.getActiveCodes().isEmpty()
+                ? invoiceService.getRegimes()
+                : taxCodeService.getActiveCodes().stream()
+                        .map(code -> taxCalculationService.toRegime(code, false))
+                        .toList();
     }
 
     @Transactional
@@ -58,6 +73,9 @@ public class BillService {
         bill.setCompany(companyContext.requireCompany());
         bill.setVendor(vendorRepository.findByIdAndCompanyId(requiredId(bill.getVendor()), companyId)
                 .orElseThrow(() -> new IllegalArgumentException("Vendor not found")));
+        bill.setVendorDocumentReference(normalizeVendorDocumentReference(bill.getVendorDocumentReference()));
+        ensureVendorDocumentReferenceAvailable(bill.getVendor().getId(), bill.getVendorDocumentReference(),
+                "bill", bill.getId());
         resolveExpenseAccounts(bill, companyId);
         if (bill.getBillNumber() == null || bill.getBillNumber().isEmpty()) {
             bill.setBillNumber("BILL-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
@@ -72,9 +90,7 @@ public class BillService {
         bill.setTaxRegime(effectiveCode);
         calculateBillTotals(bill, effectiveCode);
 
-        Bill saved = billRepository.save(bill);
-        billPostingService.postBill(saved);
-        return saved;
+        return billRepository.save(bill);
     }
 
     @Transactional
@@ -93,6 +109,9 @@ public class BillService {
             }
             b.setVendor(vendorRepository.findByIdAndCompanyId(requiredId(bill.getVendor()), companyId)
                     .orElseThrow(() -> new IllegalArgumentException("Vendor not found")));
+            b.setVendorDocumentReference(normalizeVendorDocumentReference(bill.getVendorDocumentReference()));
+            ensureVendorDocumentReferenceAvailable(b.getVendor().getId(), b.getVendorDocumentReference(),
+                    "bill", b.getId());
             b.setBillDate(bill.getBillDate());
             b.setDueDate(bill.getDueDate());
             b.setNotes(bill.getNotes());
@@ -102,7 +121,7 @@ public class BillService {
             b.setTaxRegime(effectiveCode);
             calculateBillTotals(b, effectiveCode);
             Bill saved = billRepository.save(b);
-            billPostingService.repostBill(saved);
+            billPostingService.reverseBill(saved, "Draft bill updated");
             return saved;
         }
         return null;
@@ -114,6 +133,46 @@ public class BillService {
 
     public Optional<Bill> getBillByBillNumber(String billNumber) {
         return billRepository.findByCompanyIdAndBillNumber(companyContext.requireCompanyId(), billNumber);
+    }
+
+    public void ensureVendorDocumentReferenceAvailable(Long vendorId, String reference,
+                                                       String documentType, Long excludeId) {
+        String normalizedReference = normalizeVendorDocumentReference(reference);
+        if (normalizedReference == null) return;
+        Long companyId = companyContext.requireCompanyId();
+        boolean duplicateBill = billRepository.findAllByCompanyIdOrderByBillNumberDesc(companyId).stream()
+                .anyMatch(existing -> !java.util.Objects.equals(existing.getId(), excludeId)
+                        && existing.getVendor().getId().equals(vendorId)
+                        && existing.getStatus() != BillStatus.CANCELLED
+                        && normalizedReference.equals(normalizeVendorDocumentReference(existing.getVendorDocumentReference())));
+        boolean duplicateCard = creditCardChargeRepository
+                .findAllByCompanyIdOrderByChargeDateDescIdDesc(companyId).stream()
+                .anyMatch(existing -> (!"card".equals(documentType) || excludeId == null
+                        || !java.util.Objects.equals(existing.getId(), excludeId))
+                        && existing.getVendor().getId().equals(vendorId)
+                        && existing.getStatus() != CreditCardChargeStatus.VOIDED
+                        && normalizedReference.equals(normalizeVendorDocumentReference(existing.getVendorDocumentReference())));
+        boolean duplicateCheque = writtenChequeRepository
+                .findAllByCompanyIdOrderByChequeDateDescIdDesc(companyId).stream()
+                .anyMatch(existing -> (!"cheque".equals(documentType) || excludeId == null
+                        || !java.util.Objects.equals(existing.getId(), excludeId))
+                        && existing.getVendor().getId().equals(vendorId)
+                        && existing.getStatus() != WrittenChequeStatus.VOIDED
+                        && normalizedReference.equals(normalizeVendorDocumentReference(existing.getVendorDocumentReference())));
+        if (duplicateBill || duplicateCard || duplicateCheque) {
+            throw new IllegalArgumentException(
+                    "This supplier document reference is already used for this vendor in the company");
+        }
+    }
+
+    public static String normalizeVendorDocumentReference(String reference) {
+        if (reference == null || reference.isBlank()) return null;
+        String normalized = java.text.Normalizer.normalize(reference, java.text.Normalizer.Form.NFKC)
+                .trim().replaceAll("\\s+", " ").toUpperCase(java.util.Locale.ROOT);
+        if (normalized.length() > 120) {
+            throw new IllegalArgumentException("Supplier document reference cannot exceed 120 characters");
+        }
+        return normalized;
     }
 
     public List<Bill> getBillsByVendorId(Long vendorId) {
@@ -135,13 +194,15 @@ public class BillService {
 
     @Transactional
     public Bill markBillAsReceived(Long id) {
-        Optional<Bill> bill = billRepository.findByIdAndCompanyId(id, companyContext.requireCompanyId());
+        Optional<Bill> bill = billRepository.findLockedByIdAndCompanyId(id, companyContext.requireCompanyId());
         if (bill.isPresent()) {
             if (bill.get().getStatus() != BillStatus.DRAFT) {
                 throw new IllegalStateException("Only draft bills can be marked as received");
             }
             bill.get().setStatus(BillStatus.RECEIVED);
-            return billRepository.save(bill.get());
+            Bill received = billRepository.save(bill.get());
+            billPostingService.postBill(received);
+            return received;
         }
         return null;
     }
@@ -149,14 +210,15 @@ public class BillService {
     @Transactional
     public Bill cancelBill(Long id, String reason) {
         String cancellationReason = requiredCancellationReason(reason);
-        Optional<Bill> bill = billRepository.findByIdAndCompanyId(id, companyContext.requireCompanyId());
+        Optional<Bill> bill = billRepository.findLockedByIdAndCompanyId(id, companyContext.requireCompanyId());
         if (bill.isPresent()) {
             Bill b = bill.get();
             if (b.getStatus() == BillStatus.CANCELLED) {
                 throw new IllegalStateException("Bill is already cancelled");
             }
             if (b.getStatus() == BillStatus.PAID
-                    || b.getPaidAmount() != null && b.getPaidAmount().signum() > 0) {
+                    || b.getPaidAmount() != null && b.getPaidAmount().signum() > 0
+                    || b.getCreditedAmount().signum() > 0) {
                 throw new IllegalStateException("Refund or void bill payments before cancelling the bill");
             }
             billPostingService.reverseBill(b, "Bill cancelled: " + cancellationReason);
@@ -178,7 +240,10 @@ public class BillService {
 
     void calculateBillTotals(Bill bill, String regimeCode) {
         String province = bill.getVendor() != null ? bill.getVendor().getProvince() : null;
-        String effectiveCode = regimeCode != null ? regimeCode : (province != null ? province : "FED");
+        if (province == null || province.isBlank()) {
+            province = companyContext.requireCompany().getDefaultTaxProvince();
+        }
+        String effectiveCode = regimeCode != null ? regimeCode : (province != null ? province : "QC");
 
         Optional<TaxCode> taxCodeOpt = taxCodeService.getAllCodes().stream()
                 .filter(c -> c.getCode().equals(effectiveCode))
@@ -192,22 +257,21 @@ public class BillService {
         BigDecimal gst = BigDecimal.ZERO;
         BigDecimal hst = BigDecimal.ZERO;
         BigDecimal qst = BigDecimal.ZERO;
+        BigDecimal other = BigDecimal.ZERO;
 
         if (taxCodeOpt.isPresent() && taxCodeOpt.get().getPurchaseTaxGroup() != null) {
-            for (TaxItem item : taxCodeOpt.get().getPurchaseTaxGroup().getTaxItems()) {
-                if (Boolean.FALSE.equals(item.getForPurchases())) continue;
-
-                BigDecimal taxAmount = subtotal.multiply(item.getRate()).setScale(2, java.math.RoundingMode.HALF_UP);
-                String code = item.getCode();
-                if (code.contains("TPS") || code.contains("GST")) {
-                    gst = gst.add(taxAmount);
-                } else if (code.contains("HST")) {
-                    hst = hst.add(taxAmount);
-                } else if (code.contains("TVQ") || code.contains("QST")) {
-                    qst = qst.add(taxAmount);
-                }
+            TaxCalculationService.Breakdown breakdown = taxCalculationService.calculate(
+                    taxCodeOpt.get().getPurchaseTaxGroup(), subtotal, false, bill.getCompany());
+            gst = breakdown.gst();
+            hst = breakdown.hst();
+            qst = breakdown.qst();
+            other = breakdown.other();
+            for (TaxDocumentLine line : breakdown.lines()) {
+                line.setBill(bill);
             }
+            bill.setTaxLines(breakdown.lines());
         } else {
+            bill.setTaxLines(List.of());
             // Fallback to legacy static rates if no tax code/group found
             TaxRegime regime = invoiceService.resolveRegime(province, regimeCode);
             gst = subtotal.multiply(regime.gstRate()).setScale(2, java.math.RoundingMode.HALF_UP);
@@ -218,7 +282,8 @@ public class BillService {
         bill.setGstAmount(gst);
         bill.setHstAmount(hst);
         bill.setQstAmount(qst);
-        bill.setTotalAmount(subtotal.add(gst).add(hst).add(qst));
+        bill.setOtherTaxAmount(other);
+        bill.setTotalAmount(subtotal.add(gst).add(hst).add(qst).add(other));
     }
 
     private String effectiveRegimeCode(Bill bill, String regimeCode) {
@@ -229,7 +294,8 @@ public class BillService {
             return bill.getTaxRegime();
         }
         String province = bill.getVendor() != null ? bill.getVendor().getProvince() : null;
-        return province != null && !province.isBlank() ? province : "FED";
+        return province != null && !province.isBlank()
+                ? province : companyContext.requireCompany().getDefaultTaxProvince();
     }
 
     @Transactional

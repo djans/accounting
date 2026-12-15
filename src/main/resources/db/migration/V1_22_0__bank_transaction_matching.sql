@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService using database-specific DDL.
+-- Adds a unique nullable link from an imported bank transaction to a journal entry.

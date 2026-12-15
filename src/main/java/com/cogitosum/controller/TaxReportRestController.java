@@ -8,6 +8,7 @@ import com.cogitosum.service.TaxCodeService;
 import com.cogitosum.service.TaxFilingService;
 import com.cogitosum.service.CurrentCompanyContext;
 import com.cogitosum.dto.TaxReturnRowDTO;
+import com.cogitosum.dto.TaxFilingPeriodDTO;
 import com.cogitosum.repository.GeneralLedgerRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.MessageSource;
@@ -63,8 +64,8 @@ public class TaxReportRestController {
     }
 
     @GetMapping("/periods")
-    public ResponseEntity<List<?>> periods() {
-        return ResponseEntity.ok(filingService.getAll());
+    public ResponseEntity<List<TaxFilingPeriodDTO>> periods() {
+        return ResponseEntity.ok(filingService.getApiPeriods(null));
     }
 
     @GetMapping("/periods/{id}")
@@ -72,7 +73,7 @@ public class TaxReportRestController {
         return filingService.getById(id)
             .map(p -> {
                 Map<String, Object> body = new HashMap<>();
-                body.put("period", p);
+                body.put("period", filingService.getApiPeriod(id).orElseThrow());
                 body.put("collectedDetail", filingService.getTaxCollectedDetail(p.getAgency(), p.getPeriodStart(), p.getPeriodEnd()));
                 body.put("itcDetail", filingService.getItcDetail(p.getAgency(), p.getPeriodStart(), p.getPeriodEnd()));
                 var returnLines = filingService.getReturnLineBreakdown(p);

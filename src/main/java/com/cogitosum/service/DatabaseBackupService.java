@@ -5,8 +5,12 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 import jakarta.persistence.EntityManager;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.util.unit.DataSize;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,14 +38,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.Base64;
+import java.util.HexFormat;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 @Service
 public class DatabaseBackupService {
 
+    private static final String FORMAT = "cogitosum-accounting-backup";
+    private static final int BACKUP_VERSION = 2;
+    private static final String TRANSIENT_PREVIEW_TABLE = "migration_import_previews";
     private final JdbcTemplate jdbcTemplate;
     private final DataSource dataSource;
     private final ObjectMapper objectMapper;
     private final EntityManager entityManager;
+    private long maxUploadBytes = DataSize.ofMegabytes(20).toBytes();
 
     public DatabaseBackupService(JdbcTemplate jdbcTemplate, DataSource dataSource,
                                  ObjectMapper objectMapper, EntityManager entityManager) {
@@ -51,21 +62,28 @@ public class DatabaseBackupService {
         this.entityManager = entityManager;
     }
 
+    @Value("${app.database.max-upload-size:20MB}")
+    public void setMaxUploadSize(DataSize maxUploadSize) {
+        this.maxUploadBytes = maxUploadSize.toBytes();
+    }
+
     @Transactional(readOnly = true)
     public byte[] exportDatabase() throws IOException {
+        verifyDocumentIntegrity(jdbcTemplate, dataSource);
         Map<String, String> sourceToExportedNames = new LinkedHashMap<>();
-        for (String table : getTableNames()) {
+        for (String table : getExportableTableNames(dataSource)) {
             sourceToExportedNames.put(table, table);
         }
         return exportTables(sourceToExportedNames);
     }
 
     public Set<String> getSourceTableNames() {
-        return new LinkedHashSet<>(getTableNames());
+        return new LinkedHashSet<>(getTableNames(dataSource));
     }
 
     @Transactional(readOnly = true)
     public MigrationExport exportDatabaseForMigration(DataSource targetDataSource) throws IOException {
+        verifyDocumentIntegrity(jdbcTemplate, dataSource);
         Map<String, String> targetNamesByNormalizedName = new java.util.HashMap<>();
         for (String table : getTableNames(targetDataSource)) {
             targetNamesByNormalizedName.putIfAbsent(table.toLowerCase(Locale.ROOT), table);
@@ -75,7 +93,7 @@ public class DatabaseBackupService {
         Map<String, Map<String, String>> sourceToTargetColumns = new java.util.HashMap<>();
         List<String> skippedTables = new ArrayList<>();
         List<String> skippedColumns = new ArrayList<>();
-        for (String sourceTable : getTableNames()) {
+        for (String sourceTable : getExportableTableNames(dataSource)) {
             String targetTable = targetNamesByNormalizedName.get(sourceTable.toLowerCase(Locale.ROOT));
             if (targetTable == null) {
                 skippedTables.add(sourceTable);
@@ -119,11 +137,12 @@ public class DatabaseBackupService {
     private byte[] exportTables(Map<String, String> sourceToExportedNames,
                                 Map<String, Map<String, String>> sourceToTargetColumns) throws IOException {
         ObjectNode backup = objectMapper.createObjectNode();
-        backup.put("format", "cogitosum-accounting-backup");
-        backup.put("version", 1);
+        backup.put("format", FORMAT);
+        backup.put("version", BACKUP_VERSION);
         backup.put("createdAt", java.time.Instant.now().toString());
 
         ArrayNode tables = backup.putArray("tables");
+        ArrayNode inventory = objectMapper.createArrayNode();
         for (Map.Entry<String, String> entry : sourceToExportedNames.entrySet()) {
             String sourceTable = entry.getKey();
             ObjectNode tableNode = tables.addObject();
@@ -141,14 +160,30 @@ public class DatabaseBackupService {
                     }
                 });
             });
+            String tableHash = sha256(rows);
+            tableNode.put("rowCount", rows.size());
+            tableNode.put("sha256", tableHash);
+            ObjectNode summary = inventory.addObject();
+            summary.put("name", entry.getValue());
+            summary.put("rowCount", rows.size());
+            summary.put("sha256", tableHash);
         }
+        ObjectNode manifest = backup.putObject("manifest");
+        manifest.put("tableCount", inventory.size());
+        manifest.set("tables", inventory);
+        manifest.put("inventorySha256", sha256(inventory));
         return objectMapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(backup);
     }
 
     @Transactional
     public int importDatabase(byte[] content) throws IOException {
+        requireUploadSize(content);
         JsonNode backup = objectMapper.readTree(content);
-        int importedRows = importDatabase(backup, jdbcTemplate, dataSource);
+        int importedRows = importDatabase(backup, jdbcTemplate, dataSource, true);
+        backfillMissingDocumentHashes(jdbcTemplate, dataSource);
+        verifyDocumentIntegrity(jdbcTemplate, dataSource);
+        verifyReferentialIntegrity(jdbcTemplate, dataSource);
+        recordDatabaseRestoreEvents(jdbcTemplate, dataSource);
         entityManager.clear();
         return importedRows;
     }
@@ -157,16 +192,135 @@ public class DatabaseBackupService {
         JsonNode backup = objectMapper.readTree(content);
         JdbcTemplate targetJdbcTemplate = new JdbcTemplate(targetDataSource);
         Integer importedRows = new TransactionTemplate(new DataSourceTransactionManager(targetDataSource))
-                .execute(status -> importDatabase(backup, targetJdbcTemplate, targetDataSource));
+                .execute(status -> {
+                    int rows = importDatabase(backup, targetJdbcTemplate, targetDataSource, false);
+                    backfillMissingDocumentHashes(targetJdbcTemplate, targetDataSource);
+                    verifyDocumentIntegrity(targetJdbcTemplate, targetDataSource);
+                    verifyReferentialIntegrity(targetJdbcTemplate, targetDataSource);
+                    return rows;
+                });
         if (importedRows == null) {
             throw new IllegalStateException("Database restore completed without a row count");
         }
         return importedRows;
     }
 
-    private int importDatabase(JsonNode backup, JdbcTemplate targetJdbcTemplate, DataSource targetDataSource) {
-        if (!"cogitosum-accounting-backup".equals(backup.path("format").asText())
-                || backup.path("version").asInt() != 1
+    private void requireUploadSize(byte[] content) {
+        if (content == null || content.length == 0) {
+            throw new IllegalArgumentException("Select a non-empty backup file.");
+        }
+        if (content.length > maxUploadBytes) {
+            throw new IllegalArgumentException("The backup exceeds the configured upload size limit.");
+        }
+    }
+
+    private void verifyDocumentIntegrity(JdbcTemplate template, DataSource source) {
+        Set<String> tables = getTableNames(source).stream()
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toSet());
+        if (tables.contains("document_attachments") && tables.contains("document_attachment_contents")
+                && hasColumn(source, "document_attachments", "content_sha256")) {
+            template.query("""
+                    SELECT attachment.id, attachment.content_sha256, content.content
+                    FROM document_attachments attachment
+                    LEFT JOIN document_attachment_contents content
+                      ON content.attachment_id = attachment.id
+                    """, result -> {
+                byte[] content = result.getBytes("content");
+                String expected = result.getString("content_sha256");
+                if (content == null || expected == null
+                        || !expected.equals(DocumentAuditService.sha256(content))) {
+                    throw new IllegalStateException(
+                            "Attachment integrity validation failed for document " + result.getLong("id"));
+                }
+            });
+        }
+        if (tables.contains("invoice_final_pdfs")
+                && hasColumn(source, "invoice_final_pdfs", "pdf_sha256")) {
+            template.query("""
+                    SELECT invoice_id, pdf_sha256, pdf_data FROM invoice_final_pdfs
+                    """, result -> {
+                byte[] content = result.getBytes("pdf_data");
+                String expected = result.getString("pdf_sha256");
+                if (content == null || expected == null
+                        || !expected.equals(DocumentAuditService.sha256(content))) {
+                    throw new IllegalStateException(
+                            "Final invoice PDF integrity validation failed for invoice " + result.getLong("invoice_id"));
+                }
+            });
+        }
+    }
+
+    private boolean hasColumn(DataSource source, String table, String column) {
+        return getColumnTypes(source, table).keySet().stream().anyMatch(name -> name.equalsIgnoreCase(column));
+    }
+
+    private void backfillMissingDocumentHashes(JdbcTemplate template, DataSource source) {
+        Set<String> tables = getTableNames(source).stream()
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toSet());
+        if (tables.contains("document_attachments") && tables.contains("document_attachment_contents")
+                && hasColumn(source, "document_attachments", "content_sha256")) {
+            List<DocumentChecksum> checksums = new ArrayList<>();
+            template.query("""
+                    SELECT attachment.id, content.content
+                    FROM document_attachments attachment
+                    JOIN document_attachment_contents content
+                      ON content.attachment_id = attachment.id
+                    WHERE attachment.content_sha256 IS NULL
+                    """, (org.springframework.jdbc.core.RowCallbackHandler) result -> checksums.add(new DocumentChecksum(
+                    result.getLong("id"), DocumentAuditService.sha256(result.getBytes("content")))));
+            for (DocumentChecksum checksum : checksums) {
+                template.update("UPDATE document_attachments SET content_sha256 = ? WHERE id = ?",
+                        checksum.sha256(), checksum.id());
+            }
+        }
+        if (tables.contains("invoice_final_pdfs")
+                && hasColumn(source, "invoice_final_pdfs", "pdf_sha256")) {
+            List<DocumentChecksum> checksums = new ArrayList<>();
+            template.query("""
+                    SELECT invoice_id, pdf_data
+                    FROM invoice_final_pdfs
+                    WHERE pdf_sha256 IS NULL
+                    """, (org.springframework.jdbc.core.RowCallbackHandler) result -> checksums.add(new DocumentChecksum(
+                    result.getLong("invoice_id"), DocumentAuditService.sha256(result.getBytes("pdf_data")))));
+            for (DocumentChecksum checksum : checksums) {
+                template.update("UPDATE invoice_final_pdfs SET pdf_sha256 = ? WHERE invoice_id = ?",
+                        checksum.sha256(), checksum.id());
+            }
+        }
+    }
+
+    private void recordDatabaseRestoreEvents(JdbcTemplate template, DataSource source) {
+        Set<String> tables = getTableNames(source).stream()
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .collect(java.util.stream.Collectors.toSet());
+        if (!tables.contains("document_audit_events") || !tables.contains("companies")) {
+            return;
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        String actor = authentication != null && authentication.isAuthenticated()
+                && !"anonymousUser".equals(authentication.getName())
+                ? authentication.getName() : "system";
+        List<Long> companyIds = template.query("SELECT id FROM companies",
+                (result, rowNumber) -> result.getLong("id"));
+        for (Long companyId : companyIds) {
+            template.update("""
+                INSERT INTO document_audit_events (
+                    company_id, event_type, target_type, occurred_at, actor
+                ) VALUES (?, 'DATABASE_RESTORED', 'DATABASE', CURRENT_TIMESTAMP, ?)
+                """, companyId, actor);
+        }
+    }
+
+    private record DocumentChecksum(long id, String sha256) {
+    }
+
+    private int importDatabase(
+            JsonNode backup, JdbcTemplate targetJdbcTemplate, DataSource targetDataSource, boolean requireComplete) {
+        int backupVersion = backup.path("version").asInt();
+        if (!FORMAT.equals(backup.path("format").asText())
+                || (backupVersion != 1 && backupVersion != BACKUP_VERSION)
                 || !backup.path("tables").isArray()) {
             throw new IllegalArgumentException("Invalid or unsupported backup file");
         }
@@ -174,10 +328,17 @@ public class DatabaseBackupService {
         List<JsonNode> backupTables = new ArrayList<>();
         backup.path("tables").forEach(backupTables::add);
         Set<String> availableTables = new HashSet<>(getTableNames(targetDataSource));
+        Set<String> exportableTables = availableTables.stream()
+                .filter(name -> !TRANSIENT_PREVIEW_TABLE.equalsIgnoreCase(name))
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         Set<String> requestedTables = new LinkedHashSet<>();
         Map<String, Map<String, SqlColumnType>> tableColumnTypes = new java.util.HashMap<>();
+        validateBackupManifest(backup, backupTables, backupVersion);
         for (JsonNode table : backupTables) {
             String name = table.path("name").asText();
+            if (TRANSIENT_PREVIEW_TABLE.equalsIgnoreCase(name)) {
+                throw new IllegalArgumentException("Backups cannot contain transient migration previews.");
+            }
             if (name.isBlank() || !availableTables.contains(name) || !requestedTables.add(name)) {
                 throw new IllegalArgumentException("Backup contains an unknown or duplicate table: " + name);
             }
@@ -201,6 +362,15 @@ public class DatabaseBackupService {
                 });
             }
             tableColumnTypes.put(name, columnTypes);
+        }
+        if (requireComplete && !requestedTables.equals(exportableTables)) {
+            Set<String> missingTables = new LinkedHashSet<>(exportableTables);
+            missingTables.removeAll(requestedTables);
+            Set<String> extraTables = new LinkedHashSet<>(requestedTables);
+            extraTables.removeAll(exportableTables);
+            throw new IllegalArgumentException(
+                    "Backup table inventory does not match the current database; missing="
+                            + missingTables + ", unsupported=" + extraTables);
         }
 
         setReferentialIntegrity(targetJdbcTemplate, targetDataSource, false);
@@ -235,6 +405,66 @@ public class DatabaseBackupService {
         } finally {
             setReferentialIntegrity(targetJdbcTemplate, targetDataSource, true);
         }
+    }
+
+    private void validateBackupManifest(JsonNode backup, List<JsonNode> tables, int version) {
+        if (version == 1) {
+            return;
+        }
+        JsonNode manifest = backup.path("manifest");
+        JsonNode inventory = manifest.path("tables");
+        if (!manifest.isObject() || !inventory.isArray()
+                || manifest.path("tableCount").asInt(-1) != tables.size()
+                || inventory.size() != tables.size()
+                || !manifest.path("inventorySha256").asText().equals(sha256(inventory))) {
+            throw new IllegalArgumentException("Backup integrity manifest is missing or invalid.");
+        }
+
+        Map<String, JsonNode> expectedByName = new java.util.HashMap<>();
+        for (JsonNode expected : inventory) {
+            String name = expected.path("name").asText();
+            if (name.isBlank() || expectedByName.putIfAbsent(name, expected) != null) {
+                throw new IllegalArgumentException("Backup integrity manifest contains an invalid table inventory.");
+            }
+        }
+        Set<String> seen = new HashSet<>();
+        for (JsonNode table : tables) {
+            String name = table.path("name").asText();
+            JsonNode rows = table.path("rows");
+            JsonNode expected = expectedByName.get(name);
+            if (!seen.add(name) || expected == null || !rows.isArray()) {
+                throw new IllegalArgumentException("Backup integrity manifest does not match the table data.");
+            }
+            int rowCount = rows.size();
+            String tableHash = sha256(rows);
+            if (table.path("rowCount").asInt(-1) != rowCount
+                    || !table.path("sha256").asText().equals(tableHash)
+                    || expected.path("rowCount").asInt(-1) != rowCount
+                    || !expected.path("sha256").asText().equals(tableHash)) {
+                throw new IllegalArgumentException("Backup integrity check failed for table " + name);
+            }
+        }
+        if (seen.size() != expectedByName.size()) {
+            throw new IllegalArgumentException("Backup integrity manifest does not include every table.");
+        }
+    }
+
+    private String sha256(JsonNode node) {
+        try {
+            JsonNode canonicalNode = objectMapper.readTree(objectMapper.writeValueAsBytes(node));
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(objectMapper.writeValueAsBytes(canonicalNode)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is not available.", exception);
+        } catch (RuntimeException exception) {
+            throw new IllegalStateException("Could not calculate a backup integrity hash.", exception);
+        }
+    }
+
+    private Set<String> getExportableTableNames(DataSource sourceDataSource) {
+        return getTableNames(sourceDataSource).stream()
+                .filter(name -> !TRANSIENT_PREVIEW_TABLE.equalsIgnoreCase(name))
+                .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
     }
 
     private Set<String> getTableNames() {
@@ -416,6 +646,72 @@ public class DatabaseBackupService {
         } else {
             throw new IllegalStateException("Database backup is not supported for " + product);
         }
+    }
+
+    private void verifyReferentialIntegrity(JdbcTemplate template, DataSource sourceDataSource) {
+        for (String childTable : getTableNames(sourceDataSource)) {
+            Map<String, List<ImportedKeyColumn>> constraints = importedKeys(sourceDataSource, childTable);
+            for (Map.Entry<String, List<ImportedKeyColumn>> entry : constraints.entrySet()) {
+                List<ImportedKeyColumn> columns = entry.getValue().stream()
+                        .sorted(java.util.Comparator.comparingInt(ImportedKeyColumn::sequence))
+                        .toList();
+                if (columns.isEmpty()) {
+                    continue;
+                }
+                String parentTable = columns.getFirst().parentTable();
+                String join = columns.stream()
+                        .map(column -> "child." + quote(sourceDataSource, column.foreignColumn())
+                                + " = parent." + quote(sourceDataSource, column.parentColumn()))
+                        .reduce((left, right) -> left + " AND " + right)
+                        .orElseThrow();
+                String allChildColumnsPresent = columns.stream()
+                        .map(column -> "child." + quote(sourceDataSource, column.foreignColumn()) + " IS NOT NULL")
+                        .reduce((left, right) -> left + " AND " + right)
+                        .orElseThrow();
+                String missingParentKey = columns.stream()
+                        .map(column -> "parent." + quote(sourceDataSource, column.parentColumn()) + " IS NULL")
+                        .reduce((left, right) -> left + " OR " + right)
+                        .orElseThrow();
+                String sql = "SELECT COUNT(*) FROM " + quote(sourceDataSource, childTable)
+                        + " child LEFT JOIN " + quote(sourceDataSource, parentTable)
+                        + " parent ON " + join + " WHERE " + allChildColumnsPresent
+                        + " AND (" + missingParentKey + ")";
+                Long orphanCount = template.queryForObject(sql, Long.class);
+                if (orphanCount != null && orphanCount > 0) {
+                    throw new IllegalStateException("Restore contains orphan references from table "
+                            + childTable + " for constraint " + entry.getKey());
+                }
+            }
+        }
+    }
+
+    private Map<String, List<ImportedKeyColumn>> importedKeys(
+            DataSource sourceDataSource, String childTable) {
+        Map<String, List<ImportedKeyColumn>> constraints = new LinkedHashMap<>();
+        try (Connection connection = sourceDataSource.getConnection()) {
+            DatabaseMetaData metadata = connection.getMetaData();
+            boolean sqlite = metadata.getDatabaseProductName().toLowerCase(Locale.ROOT).contains("sqlite");
+            String catalog = sqlite ? null : connection.getCatalog();
+            try (ResultSet keys = metadata.getImportedKeys(catalog, null, childTable)) {
+                while (keys.next()) {
+                    String parentTable = keys.getString("PKTABLE_NAME");
+                    String foreignColumn = keys.getString("FKCOLUMN_NAME");
+                    String parentColumn = keys.getString("PKCOLUMN_NAME");
+                    String foreignKeyName = keys.getString("FK_NAME");
+                    String key = foreignKeyName == null || foreignKeyName.isBlank()
+                            ? parentTable + "|" + foreignColumn
+                            : foreignKeyName;
+                    constraints.computeIfAbsent(key, unused -> new ArrayList<>()).add(
+                            new ImportedKeyColumn(keys.getInt("KEY_SEQ"), foreignColumn, parentTable, parentColumn));
+                }
+            }
+        } catch (Exception exception) {
+            throw new IllegalStateException("Could not inspect foreign keys for table " + childTable, exception);
+        }
+        return constraints;
+    }
+
+    private record ImportedKeyColumn(int sequence, String foreignColumn, String parentTable, String parentColumn) {
     }
 
     public record MigrationExport(

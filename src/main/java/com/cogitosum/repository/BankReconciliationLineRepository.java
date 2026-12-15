@@ -11,5 +11,7 @@ import java.util.List;
 public interface BankReconciliationLineRepository extends JpaRepository<BankReconciliationLine, Long> {
     List<BankReconciliationLine> findBySessionIdOrderByTransactionDateAscIdAsc(Long sessionId);
 
+    List<BankReconciliationLine> findBySessionIdOrderByIdAsc(Long sessionId);
+
     List<BankReconciliationLine> findByJournalEntryIdIn(Collection<Long> journalEntryIds);
 }

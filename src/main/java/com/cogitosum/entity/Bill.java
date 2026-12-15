@@ -27,6 +27,9 @@ public class Bill implements CompanyOwned {
     @Column(nullable = false)
     private String billNumber;
 
+    @Column(name = "vendor_document_reference", length = 120)
+    private String vendorDocumentReference;
+
     @ManyToOne(fetch = FetchType.EAGER)
     @JoinColumn(name = "vendor_id", nullable = false)
     private Vendor vendor;
@@ -48,6 +51,10 @@ public class Bill implements CompanyOwned {
     @OrderBy("id ASC")
     private List<BillLineItem> lineItems = new ArrayList<>();
 
+    @OneToMany(mappedBy = "bill", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.EAGER)
+    @OrderBy("id ASC")
+    private List<TaxDocumentLine> taxLines = new ArrayList<>();
+
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal subtotal;
 
@@ -60,11 +67,17 @@ public class Bill implements CompanyOwned {
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal qstAmount;
 
+    @Column(name = "other_tax_amount", nullable = false, precision = 19, scale = 2)
+    private BigDecimal otherTaxAmount = BigDecimal.ZERO;
+
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal totalAmount;
 
     @Column(precision = 19, scale = 2)
     private BigDecimal paidAmount;
+
+    @Column(name = "credited_amount", nullable = false, precision = 19, scale = 2)
+    private BigDecimal creditedAmount = BigDecimal.ZERO;
 
     @Column(length = 1000)
     private String notes;
@@ -91,6 +104,9 @@ public class Bill implements CompanyOwned {
         if (paidAmount == null) {
             paidAmount = BigDecimal.ZERO;
         }
+        if (creditedAmount == null) {
+            creditedAmount = BigDecimal.ZERO;
+        }
         if (qstAmount == null) {
             qstAmount = BigDecimal.ZERO;
         }
@@ -99,6 +115,9 @@ public class Bill implements CompanyOwned {
         }
         if (hstAmount == null) {
             hstAmount = BigDecimal.ZERO;
+        }
+        if (otherTaxAmount == null) {
+            otherTaxAmount = BigDecimal.ZERO;
         }
     }
 
@@ -115,7 +134,8 @@ public class Bill implements CompanyOwned {
         this.gstAmount = this.subtotal.multiply(gstRate).setScale(2, java.math.RoundingMode.HALF_UP);
         this.hstAmount = this.subtotal.multiply(hstRate).setScale(2, java.math.RoundingMode.HALF_UP);
         this.qstAmount = this.subtotal.multiply(qstRate).setScale(2, java.math.RoundingMode.HALF_UP);
-        this.totalAmount = this.subtotal.add(this.gstAmount).add(this.hstAmount).add(this.qstAmount);
+        this.totalAmount = this.subtotal.add(this.gstAmount).add(this.hstAmount)
+                .add(this.qstAmount).add(otherTaxAmount == null ? BigDecimal.ZERO : otherTaxAmount);
     }
 
     // Getters and Setters
@@ -143,6 +163,14 @@ public class Bill implements CompanyOwned {
 
     public void setBillNumber(String billNumber) {
         this.billNumber = billNumber;
+    }
+
+    public String getVendorDocumentReference() {
+        return vendorDocumentReference;
+    }
+
+    public void setVendorDocumentReference(String vendorDocumentReference) {
+        this.vendorDocumentReference = vendorDocumentReference;
     }
 
     public Vendor getVendor() {
@@ -189,6 +217,17 @@ public class Bill implements CompanyOwned {
         return lineItems;
     }
 
+    public List<TaxDocumentLine> getTaxLines() {
+        return taxLines;
+    }
+
+    public void setTaxLines(List<TaxDocumentLine> taxLines) {
+        this.taxLines.clear();
+        if (taxLines != null) {
+            this.taxLines.addAll(taxLines);
+        }
+    }
+
     public void setLineItems(List<BillLineItem> lineItems) {
         this.lineItems = lineItems;
     }
@@ -225,6 +264,14 @@ public class Bill implements CompanyOwned {
         this.qstAmount = qstAmount;
     }
 
+    public BigDecimal getOtherTaxAmount() {
+        return otherTaxAmount == null ? BigDecimal.ZERO : otherTaxAmount;
+    }
+
+    public void setOtherTaxAmount(BigDecimal otherTaxAmount) {
+        this.otherTaxAmount = otherTaxAmount;
+    }
+
     public BigDecimal getTotalAmount() {
         return totalAmount;
     }
@@ -239,6 +286,14 @@ public class Bill implements CompanyOwned {
 
     public void setPaidAmount(BigDecimal paidAmount) {
         this.paidAmount = paidAmount;
+    }
+
+    public BigDecimal getCreditedAmount() {
+        return creditedAmount == null ? BigDecimal.ZERO : creditedAmount;
+    }
+
+    public void setCreditedAmount(BigDecimal creditedAmount) {
+        this.creditedAmount = creditedAmount;
     }
 
     public String getNotes() {

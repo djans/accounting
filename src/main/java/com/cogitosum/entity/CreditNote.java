@@ -59,6 +59,11 @@ public class CreditNote implements CompanyOwned {
     @OrderBy("lineNumber ASC")
     private List<CreditNoteLineItem> lineItems = new ArrayList<>();
 
+    @OneToMany(mappedBy = "creditNote", cascade = CascadeType.ALL, orphanRemoval = true,
+            fetch = FetchType.EAGER)
+    @OrderBy("id ASC")
+    private List<TaxDocumentLine> taxLines = new ArrayList<>();
+
     @Column(nullable = false, precision = 19, scale = 2)
     private BigDecimal subtotal = BigDecimal.ZERO;
 
@@ -70,6 +75,9 @@ public class CreditNote implements CompanyOwned {
 
     @Column(name = "qst_amount", nullable = false, precision = 19, scale = 2)
     private BigDecimal qstAmount = BigDecimal.ZERO;
+
+    @Column(name = "other_tax_amount", nullable = false, precision = 19, scale = 2)
+    private BigDecimal otherTaxAmount = BigDecimal.ZERO;
 
     @Column(name = "total_amount", nullable = false, precision = 19, scale = 2)
     private BigDecimal totalAmount = BigDecimal.ZERO;
@@ -159,6 +167,17 @@ public class CreditNote implements CompanyOwned {
         return lineItems;
     }
 
+    public List<TaxDocumentLine> getTaxLines() {
+        return taxLines;
+    }
+
+    public void setTaxLines(List<TaxDocumentLine> taxLines) {
+        this.taxLines.clear();
+        if (taxLines != null) {
+            this.taxLines.addAll(taxLines);
+        }
+    }
+
     public void setLineItems(List<CreditNoteLineItem> lineItems) {
         this.lineItems = lineItems == null ? new ArrayList<>() : lineItems;
     }
@@ -193,6 +212,14 @@ public class CreditNote implements CompanyOwned {
 
     public void setQstAmount(BigDecimal qstAmount) {
         this.qstAmount = qstAmount;
+    }
+
+    public BigDecimal getOtherTaxAmount() {
+        return otherTaxAmount;
+    }
+
+    public void setOtherTaxAmount(BigDecimal otherTaxAmount) {
+        this.otherTaxAmount = otherTaxAmount;
     }
 
     public BigDecimal getTotalAmount() {

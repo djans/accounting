@@ -4,12 +4,23 @@ This is a **new-install, one-time** import format. It is not a database backup
 or restore format. The existing JSON backup/restore flow is separate and is not
 used by this feature.
 
+Version 4 is recommended for new migrations; it includes configured-tax
+snapshots for invoices, bills, and credit notes. Version 1 remains supported
+unchanged for legacy packages; see
+[`INITIAL_DATA_MIGRATION_V4.md`](INITIAL_DATA_MIGRATION_V4.md),
+[`INITIAL_DATA_MIGRATION_V3.md`](INITIAL_DATA_MIGRATION_V3.md), and the
+[`INITIAL_DATA_MIGRATION_V2.md`](INITIAL_DATA_MIGRATION_V2.md) compatibility
+contract.
+
 Only a SuperAdmin can open the initial-data import page, linked from
 **Administration / Reset** (the route is `/database/migration`). This is an
 optional step for a new empty dataset, commonly after using **Restart from
 scratch**: restart the application, sign in again with the recreated
 administrator account with SuperAdmin access, then open Reset and choose the import action. The
 company activity reset is independent and does not need an initial-data import.
+The import targets the company selected in the authenticated session. The
+preview is bound to that company; switching companies before confirmation
+requires validating the package again.
 
 The page first validates the upload and shows a row-count preview. It writes
 nothing during validation. The SuperAdmin must then type `IMPORT` to submit
@@ -47,11 +58,12 @@ Version 1 imports only the fields listed in its CSV headers; it is not a
 field-for-field export of the current database schema. Fields not represented
 in those headers are not restored. In particular, the package excludes
 companies, users, company logos, invoice templates, stored final invoice PDFs,
+invoice and bill attachments, and document audit events,
 cancellation reasons and timestamps, tax
 setup, payment transactions and other cash activity,
 credit notes and their line items,
 account category/hierarchy/opening-balance metadata, extended customer/vendor
-profiles, `bills.tax_regime`, investment institutions, investment positions,
+profiles, bank statement account identifiers, `bills.tax_regime`, investment institutions, investment positions,
 valuation snapshots and transfers, and customer/vendor/tax references on journal
 lines. Investment records must be recreated or imported separately after the
 initial-data package. Invoice `tax_regime` is included. The generated general-ledger balances

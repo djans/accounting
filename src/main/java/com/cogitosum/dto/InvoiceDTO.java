@@ -17,6 +17,7 @@ public class InvoiceDTO {
     private BigDecimal qstAmount;
     private BigDecimal totalAmount;
     private BigDecimal paidAmount;
+    private BigDecimal outstandingAmount;
     private String notes;
     private List<LineItemDTO> lineItems;
     
@@ -116,6 +117,14 @@ public class InvoiceDTO {
     public void setPaidAmount(BigDecimal paidAmount) {
         this.paidAmount = paidAmount;
     }
+
+    public BigDecimal getOutstandingAmount() {
+        return outstandingAmount;
+    }
+
+    public void setOutstandingAmount(BigDecimal outstandingAmount) {
+        this.outstandingAmount = outstandingAmount;
+    }
     
     public String getNotes() {
         return notes;
@@ -133,4 +142,3 @@ public class InvoiceDTO {
         this.lineItems = lineItems;
     }
 }
-

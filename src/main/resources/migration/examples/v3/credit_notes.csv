@@ -1,0 +1,2 @@
+source_id,credit_note_number,invoice_source_id,credit_note_date,status,reason,subtotal,gst_amount,hst_amount,qst_amount,total_amount
+credit-001,EX-CN-001,invoice-002,2026-07-15,ISSUED,Full credit for the original service,50.00,2.50,0.00,0.00,52.50

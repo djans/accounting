@@ -2,6 +2,7 @@ package com.cogitosum.controller;
 
 import com.cogitosum.config.LoggingCategory;
 import com.cogitosum.service.AccountingReportService;
+import com.cogitosum.service.CurrentCompanyContext;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -23,6 +24,9 @@ public class AccountingReportController {
     @Autowired
     private AccountingReportService accountingReportService;
 
+    @Autowired
+    private CurrentCompanyContext companyContext;
+
     @GetMapping("/trial-balance")
     public ResponseEntity<Map<String, Object>> getTrialBalance(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
@@ -32,6 +36,8 @@ public class AccountingReportController {
             Map<String, Object> trialBalance = castMap(reports.get(
                     beforeClose ? "trialBalanceBeforeClose" : "trialBalance"));
             return new ResponseEntity<>(trialBalance, HttpStatus.OK);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
         } catch (Exception e) {
             logError("Could not generate trial balance", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
@@ -44,6 +50,8 @@ public class AccountingReportController {
         try {
             Map<String, Object> balanceSheet = castMap(getFinancialReports(asOf, null, null).get("balanceSheet"));
             return new ResponseEntity<>(balanceSheet, HttpStatus.OK);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
         } catch (Exception e) {
             logError("Could not generate balance sheet", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
@@ -59,6 +67,8 @@ public class AccountingReportController {
             Map<String, Object> incomeStatement =
                     castMap(getFinancialReports(asOf, startDate, endDate).get("incomeStatement"));
             return new ResponseEntity<>(incomeStatement, HttpStatus.OK);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
         } catch (Exception e) {
             logError("Could not generate income statement", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
@@ -79,10 +89,19 @@ public class AccountingReportController {
     }
 
     @GetMapping("/account-transactions/{accountId}")
-    public ResponseEntity<List<Map<String, Object>>> getAccountTransactions(@PathVariable Long accountId) {
+    public ResponseEntity<List<Map<String, Object>>> getAccountTransactions(
+            @PathVariable Long accountId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         try {
-            List<Map<String, Object>> transactions = accountingReportService.getAccountTransactions(accountId);
+            if (from != null && to != null && from.isAfter(to)) {
+                return ResponseEntity.badRequest().build();
+            }
+            List<Map<String, Object>> transactions =
+                    accountingReportService.getAccountTransactions(accountId, from, to);
             return new ResponseEntity<>(transactions, HttpStatus.OK);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().build();
         } catch (Exception e) {
             try (LoggingCategory.Scope ignored = LoggingCategory.open(LoggingCategory.ERROR)) {
                 log.error("Could not get transactions for account {}", accountId, e);
@@ -111,8 +130,23 @@ public class AccountingReportController {
     private Map<String, Object> getFinancialReports(LocalDate asOf, LocalDate startDate, LocalDate endDate) {
         LocalDate reportDate = asOf != null ? asOf : (endDate != null ? endDate : LocalDate.now());
         LocalDate periodEnd = endDate != null ? endDate : reportDate;
-        LocalDate periodStart = startDate != null ? startDate : periodEnd.withDayOfYear(1);
+        LocalDate periodStart = startDate != null ? startDate : fiscalYearStart(periodEnd);
+        if (periodStart.isAfter(periodEnd)) {
+            throw new IllegalArgumentException("The income statement start date must not be after its end date");
+        }
+        if (periodEnd.isAfter(reportDate)) {
+            throw new IllegalArgumentException("The income statement end date must not be after the report date");
+        }
         return accountingReportService.getFinancialReports(periodStart, periodEnd, reportDate);
+    }
+
+    private LocalDate fiscalYearStart(LocalDate date) {
+        int month = companyContext.requireCompany().getFiscalYearStartMonth();
+        if (month < 1 || month > 12) {
+            throw new IllegalStateException("The company's fiscal year start month is invalid");
+        }
+        LocalDate start = LocalDate.of(date.getYear(), month, 1);
+        return start.isAfter(date) ? start.minusYears(1) : start;
     }
 
     @SuppressWarnings("unchecked")

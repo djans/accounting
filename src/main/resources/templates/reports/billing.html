@@ -1,14 +1,17 @@
 <!DOCTYPE html>
-<html lang="en" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('Billing Reports')}"></head>
+<html lang="en" th:lang="${#locale.language}" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head(#{nav.billingReports})}"></head>
 <body>
 <div class="portal-shell">
     <div th:replace="~{fragments/layout :: sidebar('billing-reports')}"></div>
     <main class="portal-main">
-        <div th:replace="~{fragments/layout :: topbar('Billing Reports')}"></div>
+        <div th:replace="~{fragments/layout :: topbar(#{nav.billingReports})}"></div>
         <section class="portal-content">
             <div class="d-flex justify-content-end mb-2">
-                <button id="billing-refresh" class="btn-portal btn-sm"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
+                <button id="billing-refresh" class="btn-portal btn-sm"
+                        th:attr="title=#{rpt.billing.refresh},aria-label=#{rpt.billing.refresh}">
+                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                </button>
                 <span id="billing-spinner" class="spinner-border spinner-border-sm ms-2" style="display:none"></span>
             </div>
 
@@ -25,11 +28,15 @@
                         </div>
                     </div>
                     <div class="form-actions">
-                        <button type="submit" class="btn-portal"><i class="bi bi-funnel"></i> Apply</button>
+                        <button type="submit" class="btn-portal" th:attr="title=#{rpt.aging.apply},aria-label=#{rpt.aging.apply}">
+                            <i class="bi bi-funnel" aria-hidden="true"></i>
+                        </button>
                     </div>
                 </form>
             </div>
 
+            <div id="billing-error" class="alert alert-danger" role="alert" hidden
+                 th:attr="data-error-message=#{rpt.billing.refreshFailed}"></div>
             <div class="stat-grid">
                 <div class="stat-card">
                     <div class="stat-label">Total Revenue</div>
@@ -63,6 +70,10 @@
                     <div class="stat-card is-accent">
                         <div class="stat-label">HST</div>
                         <div id="totalHst" class="stat-value" th:text="${#numbers.formatCurrency(tax['totalHst'])}">$0</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-label" th:text="#{rpt.billing.otherTax}">Other configured taxes</div>
+                        <div id="totalOtherTax" class="stat-value" th:text="${#numbers.formatCurrency(tax['totalOther'])}">$0</div>
                     </div>
                     <div class="stat-card is-success">
                         <div class="stat-label">Total Tax</div>

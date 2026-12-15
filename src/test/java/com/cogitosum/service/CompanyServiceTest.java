@@ -28,6 +28,7 @@ class CompanyServiceTest {
     @Mock CompanyRepository companies;
     @Mock CompanyMembershipRepository memberships;
     @Mock CurrentCompanyContext context;
+    @Mock CompanyDataDeletionService companyDataDeletionService;
     @Mock ChartOfAccountRepository accounts;
     @Mock TaxAgencyRepository agencies;
     @Mock TaxItemRepository items;
@@ -35,15 +36,16 @@ class CompanyServiceTest {
     @Mock TaxCodeRepository codes;
 
     private CompanyService service() {
-        return new CompanyService(companies, memberships, context, accounts, agencies, items, groups, codes);
+        return new CompanyService(companies, memberships, context, companyDataDeletionService,
+                accounts, agencies, items, groups, codes);
     }
 
     @Test
     void clonesCompanySetupWithoutOpeningBalancesOrActivity() {
         Company source = company(10L, "Source");
-        source.setCurrency("USD");
+        source.setCurrency("CAD");
         source.setDefaultTaxProvince("QC");
-        source.setFiscalYearStartMonth(4);
+        source.setFiscalYearStartMonth(12);
         Company created = new Company();
         created.setName("Destination");
         created.setLegalName("Destination Inc.");
@@ -54,6 +56,7 @@ class CompanyServiceTest {
         created.setProvince("QC");
         created.setPostalCode("H0H 0H0");
         created.setCountry("Canada");
+        created.setDefaultTaxProvince("ON");
         created.setPostedJournalEditingEnabled(true);
         UserAccount user = new UserAccount();
         user.setId(4L);
@@ -122,9 +125,9 @@ class CompanyServiceTest {
 
         service().createCompany(created, 10L);
 
-        assertEquals("USD", created.getCurrency());
+        assertEquals("CAD", created.getCurrency());
         assertEquals("QC", created.getDefaultTaxProvince());
-        assertEquals(4, created.getFiscalYearStartMonth());
+        assertEquals(12, created.getFiscalYearStartMonth());
         assertFalse(created.isPostedJournalEditingEnabled());
         ArgumentCaptor<ChartOfAccount> copiedAccount = ArgumentCaptor.forClass(ChartOfAccount.class);
         verify(accounts).save(copiedAccount.capture());
@@ -146,6 +149,64 @@ class CompanyServiceTest {
         assertEquals(150L, copiedCode.getValue().getPurchaseTaxGroup().getId());
         verify(memberships).grant(4L, 20L, UserRole.ADMIN);
         verify(context).selectCompany(20L);
+    }
+
+    @Test
+    void preservesExplicitCompanyProvinceAndDefaultsOnlyMissingAccountingSettings() {
+        Company company = company(null, "New");
+        company.setDefaultTaxProvince("BC");
+        company.setCurrency(null);
+        company.setFiscalYearStartMonth(null);
+        UserAccount user = new UserAccount();
+        user.setId(4L);
+        when(context.currentUser()).thenReturn(user);
+        when(context.isSuperAdmin()).thenReturn(true);
+        when(companies.findByEmailIgnoreCase(company.getEmail())).thenReturn(Optional.empty());
+        when(companies.save(company)).thenReturn(company);
+
+        Company created = service().createCompany(company);
+
+        assertEquals("CAD", created.getCurrency());
+        assertEquals("BC", created.getDefaultTaxProvince());
+        assertEquals(1, created.getFiscalYearStartMonth());
+    }
+
+    @Test
+    void defaultsNewCompaniesToQuebecWhenNoProvinceIsProvided() {
+        Company company = company(null, "New");
+        company.setDefaultTaxProvince(null);
+        UserAccount user = new UserAccount();
+        user.setId(4L);
+        when(context.currentUser()).thenReturn(user);
+        when(context.isSuperAdmin()).thenReturn(true);
+        when(companies.findByEmailIgnoreCase(company.getEmail())).thenReturn(Optional.empty());
+        when(companies.save(company)).thenReturn(company);
+
+        assertEquals("QC", service().createCompany(company).getDefaultTaxProvince());
+    }
+
+    @Test
+    void rejectsNonCadCompanyCurrency() {
+        Company company = company(null, "New");
+        company.setCurrency("USD");
+        when(context.isSuperAdmin()).thenReturn(true);
+
+        assertThrows(IllegalArgumentException.class, () -> service().createCompany(company));
+
+        verify(companies, never()).save(any());
+    }
+
+    @Test
+    void rejectsFiscalYearStartMonthOutsideCalendarRange() {
+        Company company = company(null, "New");
+        company.setFiscalYearStartMonth(13);
+        when(context.isSuperAdmin()).thenReturn(true);
+
+        assertThrows(IllegalArgumentException.class, () -> service().createCompany(company));
+        company.setFiscalYearStartMonth(0);
+        assertThrows(IllegalArgumentException.class, () -> service().createCompany(company));
+
+        verify(companies, never()).save(any());
     }
 
     @Test
@@ -251,6 +312,41 @@ class CompanyServiceTest {
         when(context.requireCompany()).thenReturn(current);
         assertThrows(org.springframework.security.access.AccessDeniedException.class,
                 () -> service().getCompanyForEdit(11L));
+    }
+
+    @Test
+    void superAdminCanDeleteCompanyAfterDeletingItsOwnedData() {
+        when(companies.existsById(10L)).thenReturn(true);
+        when(companies.count()).thenReturn(2L);
+
+        service().deleteCompany(10L);
+
+        verify(context).requireSuperAdmin();
+        verify(companyDataDeletionService).deleteCompanyData(10L);
+        verify(companies).deleteById(10L);
+    }
+
+    @Test
+    void refusesToDeleteTheLastCompany() {
+        when(companies.existsById(10L)).thenReturn(true);
+        when(companies.count()).thenReturn(1L);
+
+        assertThrows(IllegalStateException.class, () -> service().deleteCompany(10L));
+
+        verifyNoInteractions(companyDataDeletionService);
+        verify(companies, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void refusesCompanyDeletionForNonSuperAdmin() {
+        doThrow(new org.springframework.security.access.AccessDeniedException("Denied"))
+                .when(context).requireSuperAdmin();
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service().deleteCompany(10L));
+
+        verifyNoInteractions(companyDataDeletionService);
+        verify(companies, never()).deleteById(anyLong());
     }
 
     @Test

@@ -1,0 +1,2 @@
+source_id,name,email,business_name,address,city,province,postal_code,country,business_number,gst_number
+customer-001,Sample Customer,customer@example.test,Sample Customer Inc,1 Main Street,Toronto,ON,M1M 1M1,Canada,,

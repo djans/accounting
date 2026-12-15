@@ -100,8 +100,14 @@
                     </div>
 
                     <div class="form-actions mt-4">
-                        <a th:href="@{/payments}" class="btn-portal btn-ghost">Annuler</a>
-                        <button type="submit" class="btn-portal"><i class="bi bi-check2"></i> Enregistrer les paiements</button>
+                        <a th:href="@{/payments}" class="btn-portal btn-ghost"
+                           th:title="#{btn.cancel}" th:attr="aria-label=#{btn.cancel}">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </a>
+                        <button type="submit" class="btn-portal btn-icon-action btn-icon-save"
+                                th:title="#{btn.save}" th:attr="aria-label=#{btn.save}">
+                            <i class="bi bi-check-lg" aria-hidden="true"></i>
+                        </button>
                     </div>
                 </form>
             </div>
@@ -135,10 +141,13 @@ document.addEventListener('DOMContentLoaded', function () {
                 invoicesBody.innerHTML = '<tr><td colspan="6" class="text-center">Aucune facture ouverte pour ce client</td></tr>';
             } else {
                 data.openInvoices.forEach(inv => {
-                    const outstanding = inv.totalAmount - (inv.paidAmount || 0);
+                    const outstanding = inv.outstandingAmount;
                     const row = document.createElement('tr');
                     row.innerHTML = `
-                        <td><input type="checkbox" name="invoiceIds" value="${inv.id}" class="invoice-check"></td>
+                        <td>
+                            <input type="hidden" name="invoiceIds" value="${inv.id}">
+                            <input type="checkbox" name="selectedInvoiceIds" value="${inv.id}" class="invoice-check">
+                        </td>
                         <td>${inv.invoiceNumber}</td>
                         <td>${inv.invoiceDate}</td>
                         <td class="text-end">${inv.totalAmount.toFixed(2)}</td>

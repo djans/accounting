@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en" xmlns:th="http://www.thymeleaf.org">
-<head th:replace="~{fragments/layout :: head('Exercice')}"></head>
+<head th:replace="~{fragments/layout :: head(#{fiscal.detail.title})}"></head>
 <body>
 <div class="portal-shell">
     <div th:replace="~{fragments/layout :: sidebar('fiscal')}"></div>
@@ -21,39 +21,52 @@
                         <form th:action="@{/fiscal/{id}/close(id=${fiscalYear.id})}" method="post" style="display:inline"
                               th:if="${fiscalYear.status.name() == 'OPEN'}">
                             <button class="btn-portal btn-sm"
-                                    onclick="return confirm('Clôturer cet exercice ? Les comptes de résultats seront virés aux bénéfices non répartis et les écritures de la période seront verrouillées.')">
-                                <i class="bi bi-lock"></i> Clôturer l'exercice
+                                    th:title="#{fiscal.action.close}"
+                                    th:attr="aria-label=#{fiscal.action.close},
+                                             onclick=|return confirm('#{fiscal.confirm.close}')|">
+                                <i class="bi bi-lock"></i>
                             </button>
                         </form>
                         <form th:action="@{/fiscal/{id}/reopen(id=${fiscalYear.id})}" method="post" style="display:inline"
                               th:if="${fiscalYear.status.name() == 'CLOSED'}">
                             <button class="btn-portal btn-ghost btn-sm"
-                                    onclick="return confirm('Rouvrir cet exercice ? L\'écriture de clôture sera contrepassée.')">
-                                <i class="bi bi-unlock"></i> Rouvrir
+                                    th:title="#{fiscal.action.reopen}"
+                                    th:attr="aria-label=#{fiscal.action.reopen},
+                                             onclick=|return confirm('#{fiscal.confirm.reopen}')|">
+                                <i class="bi bi-unlock"></i>
                             </button>
                         </form>
+                        <a class="btn-portal btn-ghost btn-sm"
+                           th:href="@{/reports/accounting(asOf=${fiscalYear.endDate},startDate=${fiscalYear.startDate},endDate=${fiscalYear.endDate})}"
+                           th:title="#{fiscal.action.reports}"
+                           th:aria-label="#{fiscal.action.reports}">
+                            <i class="bi bi-graph-up"></i>
+                        </a>
                     </span>
                 </h3>
 
                 <div class="report-totals">
                     <div class="stat-card">
-                        <div class="stat-label">Période</div>
+                        <div class="stat-label" th:text="#{fiscal.period}">Période</div>
                         <div class="stat-value" style="font-size:1rem"
                              th:text="${fiscalYear.startDate + ' → ' + fiscalYear.endDate}">2026</div>
                     </div>
                     <div class="stat-card is-success">
-                        <div class="stat-label">Résultat net</div>
+                        <div class="stat-label" th:text="#{fiscal.netIncome}">Résultat net</div>
                         <div class="stat-value"
                              th:text="${fiscalYear.netIncome != null ? #numbers.formatCurrency(fiscalYear.netIncome) : '—'}">—</div>
                         <div class="stat-sub">
-                            <span th:if="${fiscalYear.closedDate}">Clôturé le <span th:text="${fiscalYear.closedDate}"></span></span>
+                            <span th:if="${fiscalYear.closedDate}">
+                                <span th:text="#{fiscal.closedDate}">Clôturé le</span>
+                                <span th:text="${fiscalYear.closedDate}"></span>
+                            </span>
                         </div>
                     </div>
                 </div>
             </div>
 
             <div class="portal-card" th:if="${fiscalYear.closingJournal}">
-                <h3 class="portal-card-title">Écriture de clôture</h3>
+                <h3 class="portal-card-title" th:text="#{fiscal.closeJournal}">Écriture de clôture</h3>
                 <p>
                     <a th:href="@{/journals/{id}(id=${fiscalYear.closingJournal.id})}"
                        th:text="${fiscalYear.closingJournal.journalNumber}">JL-XXXX</a>
@@ -61,11 +74,48 @@
                 </p>
             </div>
 
+            <div class="portal-card">
+                <h3 class="portal-card-title" th:text="#{fiscal.auditHistory}">Historique de clôture</h3>
+                <p class="text-muted" th:text="#{fiscal.reports.notice}">
+                    Les rapports sont recalculés à partir du grand livre; ils ne constituent pas une déclaration officielle.
+                </p>
+                <div th:if="${#lists.isEmpty(auditEvents)}" class="empty-state"
+                     th:text="#{fiscal.auditEmpty}">Aucun événement de clôture enregistré.</div>
+                <table th:if="${not #lists.isEmpty(auditEvents)}" class="table-portal">
+                    <thead>
+                    <tr>
+                        <th th:text="#{fiscal.auditDate}">Date</th>
+                        <th th:text="#{fiscal.auditAction}">Opération</th>
+                        <th th:text="#{fiscal.auditActor}">Acteur</th>
+                        <th th:text="#{fiscal.auditJournal}">Journal</th>
+                        <th class="num" th:text="#{fiscal.auditIncome}">Résultat net</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr th:each="event : ${auditEvents}">
+                        <td th:text="${event.eventDate}">2026-12-31</td>
+                        <td>
+                            <span th:if="${event.eventType.name() == 'CLOSED'}"
+                                  th:text="#{fiscal.auditClosed}">Clôture</span>
+                            <span th:if="${event.eventType.name() == 'REOPENED'}"
+                                  th:text="#{fiscal.auditReopened}">Réouverture</span>
+                        </td>
+                        <td th:text="${event.actor}">accountant@example.com</td>
+                        <td th:text="${event.journalNumber != null ? event.journalNumber : '—'}">JL-0001</td>
+                        <td class="num"
+                            th:text="${event.netIncome != null ? #numbers.formatDecimal(event.netIncome, 1, 2) : '—'}">0.00</td>
+                    </tr>
+                    </tbody>
+                </table>
+            </div>
+
             <div style="text-align:right" th:if="${fiscalYear.status.name() == 'OPEN'}">
                 <form th:action="@{/fiscal/{id}/delete(id=${fiscalYear.id})}" method="post" style="display:inline">
                     <button class="btn-portal btn-danger btn-sm"
-                            onclick="return confirm('Supprimer cet exercice ?')">
-                        <i class="bi bi-trash"></i> Supprimer l'exercice
+                            th:title="#{fiscal.action.delete}"
+                            th:attr="aria-label=#{fiscal.action.delete},
+                                     onclick=|return confirm('#{fiscal.confirm.delete}')|">
+                        <i class="bi bi-trash"></i>
                     </button>
                 </form>
             </div>

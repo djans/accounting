@@ -29,7 +29,8 @@ import java.util.UUID;
 public class GeneralJournalService {
     private static final List<String> SYSTEM_REFERENCE_PREFIXES = List.of(
             "BILLPAYMENT-", "BILL-", "CHEQUE-", "CARD-CHARGE-", "FY-CLOSE-",
-            "REVERSAL OF ", "INVOICE-", "CREDIT-NOTE-", "PAYMENT-", "TAX-FILING-", "TAX-PAYMENT-", "TRANSFER-");
+            "CARD-SETTLEMENT-", "SUPPLIER-CREDIT-", "REVERSAL OF ", "INVOICE-", "CREDIT-NOTE-",
+            "PAYMENT-", "TAX-FILING-", "TAX-PAYMENT-", "TRANSFER-");
 
     @Autowired
     private GeneralJournalRepository generalJournalRepository;
@@ -63,8 +64,16 @@ public class GeneralJournalService {
 
     @Transactional
     public GeneralJournal createJournal(GeneralJournal journal) {
+        return createJournal(journal, false);
+    }
+
+    private GeneralJournal createJournal(GeneralJournal journal, boolean allowInactiveAccounts) {
         Long companyId = companyContext.requireCompanyId();
+        journal.setId(null);
         journal.setCompany(companyContext.requireCompany());
+        journal.setStatus(JournalStatus.DRAFT);
+        journal.setPostedDate(null);
+        journal.setPostedBy(null);
         // Generate unique journal number
         if (journal.getJournalNumber() == null || journal.getJournalNumber().isEmpty()) {
             journal.setJournalNumber("JL-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
@@ -78,7 +87,7 @@ public class GeneralJournalService {
         if (journal.getEntries() != null) {
             for (JournalEntry entry : journal.getEntries()) {
                 entry.setJournal(journal);
-                entry.setAccount(resolveAccount(entry.getAccount(), companyId));
+                entry.setAccount(resolveAccount(entry.getAccount(), companyId, allowInactiveAccounts));
                 resolveEntryReferences(entry, companyId);
             }
         }
@@ -95,8 +104,14 @@ public class GeneralJournalService {
     }
 
     @Transactional
+    public GeneralJournal createManualJournal(GeneralJournal journal) {
+        requireManualReference(journal.getReference());
+        return createJournal(journal);
+    }
+
+    @Transactional
     public GeneralJournal postJournal(Long journalId, String postedBy) {
-        Optional<GeneralJournal> journal = generalJournalRepository.findByIdAndCompanyId(
+        Optional<GeneralJournal> journal = generalJournalRepository.findLockedByIdAndCompanyId(
                 journalId, companyContext.requireCompanyId());
         if (journal.isPresent()) {
             GeneralJournal jl = journal.get();
@@ -106,14 +121,13 @@ public class GeneralJournalService {
                 throw new IllegalArgumentException("Only DRAFT journals can be posted");
             }
 
-            // Reject postings dated within a closed fiscal year (period lock).
-            if (fiscalYearService.isLocked(jl.getJournalDate())) {
-                throw new IllegalStateException(
-                    "Impossible de comptabiliser une écriture datée du " + jl.getJournalDate()
-                    + " : l'exercice correspondant est clôturé");
-            }
+            requireOpenFiscalYearForMutation(jl.getJournalDate());
 
             // Validate balance before posting
+            boolean reversal = isReversalReference(jl.getReference());
+            for (JournalEntry entry : jl.getEntries()) {
+                entry.setAccount(resolveAccount(entry.getAccount(), companyContext.requireCompanyId(), reversal));
+            }
             validateJournalBalance(jl);
 
             // Post to general ledger
@@ -142,8 +156,12 @@ public class GeneralJournalService {
             if (jl.getStatus() != JournalStatus.DRAFT) {
                 throw new IllegalArgumentException("Only DRAFT or POSTED journals can be updated");
             }
+            if (!isDirectlyEntered(jl)) {
+                throw new IllegalStateException("Source-linked journals cannot be edited directly");
+            }
 
             resolveAndValidateEntries(journal, companyId);
+            requireManualReference(journal.getReference());
             jl.setNarrative(journal.getNarrative());
             jl.setReference(journal.getReference());
             if (journal.getJournalDate() != null) {
@@ -170,15 +188,17 @@ public class GeneralJournalService {
         if (!isPostedJournalEditingEnabled()) {
             throw new IllegalStateException("Posted journal editing is disabled");
         }
+        requireEditablePostedJournal(existing);
         if (replacement.getJournalDate() == null) {
             throw new IllegalArgumentException("A journal date is required");
         }
-        if (fiscalYearService.isLocked(existing.getJournalDate())
-                || fiscalYearService.isLocked(replacement.getJournalDate())) {
-            throw new IllegalStateException("Journal dates in closed fiscal years cannot be changed");
+        for (LocalDate date : new java.util.TreeSet<>(
+                java.util.List.of(existing.getJournalDate(), replacement.getJournalDate()))) {
+            requireOpenFiscalYearForMutation(date);
         }
 
         resolveAndValidateEntries(replacement, companyId);
+        requireManualReference(replacement.getReference());
         if (replacement.getEntries().size() < 2) {
             throw new IllegalArgumentException("A journal needs at least two entries with amounts");
         }
@@ -238,14 +258,16 @@ public class GeneralJournalService {
                         id, companyContext.requireCompanyId())
                 .orElseThrow(() -> new IllegalArgumentException("Journal not found"));
         if (journal.getStatus() == JournalStatus.DRAFT) {
+            if (!isDirectlyEntered(journal)) {
+                throw new IllegalStateException("Source-linked journals cannot be edited directly");
+            }
             return journal;
         }
         if (journal.getStatus() != JournalStatus.POSTED || !isPostedJournalEditingEnabled()) {
             throw new IllegalStateException("Only DRAFT or editable POSTED journals can be edited");
         }
-        if (fiscalYearService.isLocked(journal.getJournalDate())) {
-            throw new IllegalStateException("Journals in closed fiscal years cannot be edited");
-        }
+        requireEditablePostedJournal(journal);
+        requireOpenFiscalYearForMutation(journal.getJournalDate());
         return journal;
     }
 
@@ -272,6 +294,25 @@ public class GeneralJournalService {
         return SYSTEM_REFERENCE_PREFIXES.stream().noneMatch(normalizedReference::startsWith);
     }
 
+    private void requireManualReference(String reference) {
+        if (reference == null || reference.isBlank()) {
+            return;
+        }
+        String normalized = reference.strip().toUpperCase(Locale.ROOT);
+        if (SYSTEM_REFERENCE_PREFIXES.stream().anyMatch(normalized::startsWith)) {
+            throw new IllegalArgumentException("References reserved for system transactions cannot be entered manually");
+        }
+    }
+
+    private void requireEditablePostedJournal(GeneralJournal journal) {
+        if (!isDirectlyEntered(journal)) {
+            throw new IllegalStateException("Source-linked journals cannot be edited directly");
+        }
+        if (journal.getEntries().stream().anyMatch(JournalEntry::isCleared)) {
+            throw new IllegalStateException("Reconciled journals cannot be edited directly");
+        }
+    }
+
     @Transactional
     public PostedJournalDateChange updatePostedJournalDate(Long id, LocalDate newDate) {
         if (!isPostedJournalEditingEnabled()) {
@@ -286,8 +327,9 @@ public class GeneralJournalService {
         if (journal.getStatus() != JournalStatus.POSTED) {
             throw new IllegalStateException("Only POSTED journals can use this date-only update");
         }
-        if (fiscalYearService.isLocked(journal.getJournalDate()) || fiscalYearService.isLocked(newDate)) {
-            throw new IllegalStateException("Journal dates in closed fiscal years cannot be changed");
+        requireEditablePostedJournal(journal);
+        for (LocalDate date : new java.util.TreeSet<>(java.util.List.of(journal.getJournalDate(), newDate))) {
+            requireOpenFiscalYearForMutation(date);
         }
 
         LocalDate previousDate = journal.getJournalDate();
@@ -303,9 +345,34 @@ public class GeneralJournalService {
     public record PostedJournalDateChange(LocalDate previousDate, LocalDate newDate) {
     }
 
+    private void requireOpenFiscalYearForMutation(LocalDate date) {
+        if (fiscalYearService.lockOpenFiscalYearForPosting(date)) {
+            return;
+        }
+        if (fiscalYearService.isLocked(date)) {
+            throw new IllegalStateException("Journal dates in closed fiscal years cannot be changed or posted");
+        }
+        throw new IllegalStateException(
+                "The journal date must be within an open fiscal year: " + date);
+    }
+
     @Transactional
     public GeneralJournal reverseJournal(Long journalId, String reversalReason) {
-        Optional<GeneralJournal> journal = generalJournalRepository.findByIdAndCompanyId(
+        return reverseJournal(journalId, reversalReason, LocalDate.now(), "system");
+    }
+
+    @Transactional
+    public GeneralJournal reverseJournal(Long journalId, String reversalReason, LocalDate reversalDate) {
+        return reverseJournal(journalId, reversalReason, reversalDate, "system");
+    }
+
+    @Transactional
+    public GeneralJournal reverseJournal(Long journalId, String reversalReason, LocalDate reversalDate,
+                                         String reversedBy) {
+        if (reversalDate == null) {
+            throw new IllegalArgumentException("A reversal date is required");
+        }
+        Optional<GeneralJournal> journal = generalJournalRepository.findLockedByIdAndCompanyId(
                 journalId, companyContext.requireCompanyId());
         if (journal.isPresent()) {
             GeneralJournal originalJournal = journal.get();
@@ -318,7 +385,7 @@ public class GeneralJournalService {
             // Create reversal journal
             GeneralJournal reversalJournal = new GeneralJournal();
             reversalJournal.setJournalNumber("REV-" + originalJournal.getJournalNumber());
-            reversalJournal.setJournalDate(LocalDate.now());
+            reversalJournal.setJournalDate(reversalDate);
             reversalJournal.setNarrative("Reversal of " + originalJournal.getJournalNumber() + ": " + reversalReason);
             reversalJournal.setReference("Reversal of " + originalJournal.getJournalNumber());
 
@@ -335,12 +402,13 @@ public class GeneralJournalService {
                 reversalEntry.setVendor(entry.getVendor());
                 reversalEntry.setTaxAgency(entry.getTaxAgency());
                 reversalEntry.setTaxItem(entry.getTaxItem());
+                copyTaxSnapshot(entry, reversalEntry);
                 reversalJournal.getEntries().add(reversalEntry);
             }
 
             // Persist as DRAFT, then post it like a normal journal so audit fields are set.
-            GeneralJournal savedReversal = createJournal(reversalJournal);
-            GeneralJournal posted = postJournal(savedReversal.getId(), "system-reversal");
+            GeneralJournal savedReversal = createJournal(reversalJournal, true);
+            GeneralJournal posted = postJournal(savedReversal.getId(), reversedBy);
 
             // Mark original as reversed
             originalJournal.setStatus(JournalStatus.REVERSED);
@@ -385,6 +453,9 @@ public class GeneralJournalService {
             if (!journal.get().getStatus().equals(JournalStatus.DRAFT)) {
                 throw new IllegalArgumentException("Only DRAFT journals can be deleted");
             }
+            if (!isDirectlyEntered(journal.get())) {
+                throw new IllegalStateException("Source-linked journals cannot be deleted directly");
+            }
             generalJournalRepository.delete(journal.get());
         }
     }
@@ -393,12 +464,26 @@ public class GeneralJournalService {
         BigDecimal totalDebits = BigDecimal.ZERO;
         BigDecimal totalCredits = BigDecimal.ZERO;
 
+        if (journal.getEntries() == null || journal.getEntries().size() < 2) {
+            throw new IllegalArgumentException("A journal needs at least two entries");
+        }
         for (JournalEntry entry : journal.getEntries()) {
-            totalDebits = totalDebits.add(entry.getDebit() != null ? entry.getDebit() : BigDecimal.ZERO);
-            totalCredits = totalCredits.add(entry.getCredit() != null ? entry.getCredit() : BigDecimal.ZERO);
+            BigDecimal debit = amountOrZero(entry.getDebit());
+            BigDecimal credit = amountOrZero(entry.getCredit());
+            if (debit.signum() < 0 || credit.signum() < 0) {
+                throw new IllegalArgumentException("Journal entry amounts cannot be negative");
+            }
+            if ((debit.signum() > 0) == (credit.signum() > 0)) {
+                throw new IllegalArgumentException(
+                        "Each journal entry must have a positive debit or credit, but not both");
+            }
+            if (debit.stripTrailingZeros().scale() > 2 || credit.stripTrailingZeros().scale() > 2) {
+                throw new IllegalArgumentException("Journal entry amounts cannot have more than two decimal places");
+            }
+            totalDebits = totalDebits.add(debit);
+            totalCredits = totalCredits.add(credit);
         }
 
-        // Check if balanced (within 2 decimal places precision)
         if (totalDebits.compareTo(totalCredits) != 0) {
             throw new IllegalArgumentException("Journal is not balanced. Total Debits: " + totalDebits + ", Total Credits: " + totalCredits);
         }
@@ -428,11 +513,25 @@ public class GeneralJournalService {
 
     private com.cogitosum.entity.ChartOfAccount resolveAccount(
             com.cogitosum.entity.ChartOfAccount account, Long companyId) {
+        return resolveAccount(account, companyId, false);
+    }
+
+    private com.cogitosum.entity.ChartOfAccount resolveAccount(
+            com.cogitosum.entity.ChartOfAccount account, Long companyId, boolean allowInactive) {
         if (account == null || account.getId() == null) {
             throw new IllegalArgumentException("Journal entry is missing an account reference");
         }
-        return chartOfAccountRepository.findByIdAndCompanyId(account.getId(), companyId)
+        com.cogitosum.entity.ChartOfAccount resolved = chartOfAccountRepository
+                .findByIdAndCompanyId(account.getId(), companyId)
                 .orElseThrow(() -> new IllegalArgumentException("Account not found"));
+        if (!allowInactive && !Boolean.TRUE.equals(resolved.getActive())) {
+            throw new IllegalArgumentException("Inactive accounts cannot be used in journal entries");
+        }
+        return resolved;
+    }
+
+    private boolean isReversalReference(String reference) {
+        return reference != null && reference.strip().toUpperCase(Locale.ROOT).startsWith("REVERSAL OF ");
     }
 
     private void resolveEntryReferences(JournalEntry entry, Long companyId) {
@@ -474,6 +573,33 @@ public class GeneralJournalService {
             }
             entry.setTaxItem(taxItemRepository.findByIdAndCompanyId(id, companyId)
                     .orElseThrow(() -> new IllegalArgumentException("Tax item not found")));
+            snapshotTaxConfiguration(entry, entry.getTaxItem());
         }
+    }
+
+    private void snapshotTaxConfiguration(JournalEntry entry, com.cogitosum.entity.TaxItem item) {
+        if (entry.getTaxRateSnapshot() != null) {
+            return;
+        }
+        entry.setTaxRateSnapshot(item.getRate());
+        entry.setTaxForSalesSnapshot(item.getForSales());
+        entry.setTaxForPurchasesSnapshot(item.getForPurchases());
+        entry.setTaxSalesReturnLineSnapshot(item.getSalesReturnLine());
+        entry.setTaxPurchaseReturnLineSnapshot(item.getPurchaseReturnLine());
+        entry.setTaxAgencySnapshotId(item.getAgency() == null ? null : item.getAgency().getId());
+        entry.setTaxPayableAccountSnapshotId(
+                item.getPayableAccount() == null ? null : item.getPayableAccount().getId());
+        entry.setTaxItcAccountSnapshotId(item.getItcAccount() == null ? null : item.getItcAccount().getId());
+    }
+
+    private void copyTaxSnapshot(JournalEntry source, JournalEntry target) {
+        target.setTaxRateSnapshot(source.getTaxRateSnapshot());
+        target.setTaxForSalesSnapshot(source.getTaxForSalesSnapshot());
+        target.setTaxForPurchasesSnapshot(source.getTaxForPurchasesSnapshot());
+        target.setTaxSalesReturnLineSnapshot(source.getTaxSalesReturnLineSnapshot());
+        target.setTaxPurchaseReturnLineSnapshot(source.getTaxPurchaseReturnLineSnapshot());
+        target.setTaxAgencySnapshotId(source.getTaxAgencySnapshotId());
+        target.setTaxPayableAccountSnapshotId(source.getTaxPayableAccountSnapshotId());
+        target.setTaxItcAccountSnapshotId(source.getTaxItcAccountSnapshotId());
     }
 }

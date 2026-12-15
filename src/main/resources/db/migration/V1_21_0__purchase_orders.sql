@@ -1,0 +1,2 @@
+-- Applied by DatabaseSchemaVersionService to create company-scoped purchase
+-- orders, immutable tax snapshots, receipts, and bill allocation records.

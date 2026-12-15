@@ -18,7 +18,10 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Controller
 @RequestMapping("/payments")
@@ -140,12 +143,24 @@ public class PaymentWebController {
                                         @RequestParam(required = false) String transactionId,
                                         @RequestParam(required = false) String notes,
                                         @RequestParam(required = false) List<Long> invoiceIds,
+                                        @RequestParam(required = false) List<Long> selectedInvoiceIds,
                                         @RequestParam(required = false) List<BigDecimal> invoiceAmounts,
                                         jakarta.servlet.http.HttpSession session,
                                         RedirectAttributes ra) {
         try {
-            if (invoiceIds == null || invoiceIds.isEmpty()) {
+            if (invoiceIds == null || invoiceIds.isEmpty()
+                    || invoiceAmounts == null || invoiceIds.size() != invoiceAmounts.size()) {
+                throw new IllegalArgumentException("Invoice identifiers and amounts must match");
+            }
+            if (selectedInvoiceIds == null || selectedInvoiceIds.isEmpty()) {
                 throw new IllegalArgumentException("No invoices selected");
+            }
+            if (new HashSet<>(invoiceIds).size() != invoiceIds.size()) {
+                throw new IllegalArgumentException("Invoice rows must be unique");
+            }
+            Set<Long> selectedIds = new HashSet<>(selectedInvoiceIds);
+            if (selectedIds.size() != selectedInvoiceIds.size() || !new HashSet<>(invoiceIds).containsAll(selectedIds)) {
+                throw new IllegalArgumentException("Selected invoices do not match the submitted rows");
             }
 
             ChartOfAccount bankAccount = accountService.getAccountById(bankAccountId)
@@ -156,14 +171,22 @@ public class PaymentWebController {
                     .orElseThrow(() -> new IllegalArgumentException("A/R account not found"));
             session.setAttribute("lastArAccountId", arAccountId);
             
+            List<Payment> requestedPayments = new ArrayList<>();
             for (int i = 0; i < invoiceIds.size(); i++) {
                 Long invId = invoiceIds.get(i);
                 BigDecimal amount = invoiceAmounts.get(i);
-                
-                if (amount.compareTo(BigDecimal.ZERO) <= 0) continue;
+                if (!selectedIds.contains(invId)) {
+                    continue;
+                }
+                if (amount == null || amount.signum() <= 0) {
+                    throw new IllegalArgumentException("Selected invoice amounts must be greater than zero");
+                }
 
                 Invoice invoice = invoiceService.getInvoiceById(invId)
                         .orElseThrow(() -> new IllegalArgumentException("Invoice not found: " + invId));
+                if (invoice.getCustomer() == null || !customerId.equals(invoice.getCustomer().getId())) {
+                    throw new IllegalArgumentException("Selected invoice does not belong to this customer");
+                }
 
                 Payment payment = new Payment();
                 payment.setInvoice(invoice);
@@ -174,9 +197,9 @@ public class PaymentWebController {
                 payment.setNotes(notes);
                 payment.setBankAccount(bankAccount);
                 payment.setArAccount(arAccount);
-
-                paymentService.recordPayment(payment);
+                requestedPayments.add(payment);
             }
+            paymentService.recordPayments(requestedPayments);
 
             ra.addFlashAttribute("flashSuccess", "Payments recorded successfully");
             return "redirect:/payments";
@@ -189,7 +212,10 @@ public class PaymentWebController {
     /** Only ASSET accounts whose number starts with "10" (bank / cash range) — A/R (1100) excluded. */
     private java.util.List<ChartOfAccount> bankAccountChoices() {
         return accountService.getAllAccounts().stream()
+                .filter(a -> Boolean.TRUE.equals(a.getActive()))
+                .filter(a -> a.getAccountType() == AccountType.ASSET)
                 .filter(a -> a.getCategory() == com.cogitosum.entity.AccountCategory.BANK)
+                .filter(a -> a.getCurrency() == null || "CAD".equalsIgnoreCase(a.getCurrency()))
                 .toList();
     }
 

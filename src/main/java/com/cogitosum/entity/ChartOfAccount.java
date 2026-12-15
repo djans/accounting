@@ -1,5 +1,6 @@
 package com.cogitosum.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 
@@ -46,6 +47,14 @@ public class ChartOfAccount implements CompanyOwned {
     private java.math.BigDecimal openingBalance;
 
     private java.time.LocalDate openingBalanceDate;
+
+    @Transient
+    @JsonIgnore
+    private String bankStatementAccountId;
+
+    @Column(name = "bank_statement_account_id_hash", length = 64)
+    @JsonIgnore
+    private String bankStatementAccountIdHash;
 
     @Column(nullable = false)
     private LocalDateTime createdAt;
@@ -180,5 +189,23 @@ public class ChartOfAccount implements CompanyOwned {
 
     public void setOpeningBalanceDate(java.time.LocalDate openingBalanceDate) {
         this.openingBalanceDate = openingBalanceDate;
+    }
+
+    @JsonIgnore
+    public String getBankStatementAccountId() {
+        return bankStatementAccountId;
+    }
+
+    public void setBankStatementAccountId(String bankStatementAccountId) {
+        this.bankStatementAccountId = bankStatementAccountId;
+    }
+
+    @JsonIgnore
+    public String getBankStatementAccountIdHash() {
+        return bankStatementAccountIdHash;
+    }
+
+    public void setBankStatementAccountIdHash(String bankStatementAccountIdHash) {
+        this.bankStatementAccountIdHash = bankStatementAccountIdHash;
     }
 }

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en" th:lang="${#locale.language}" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('New sales quote')}"></head>
+<body>
+<div class="portal-shell">
+    <div th:replace="~{fragments/layout :: sidebar('quotes')}"></div>
+    <main class="portal-main">
+        <div th:replace="~{fragments/layout :: topbar('New sales quote')}"></div>
+        <section class="portal-content">
+            <div th:replace="~{fragments/layout :: flash}"></div>
+            <form class="portal-card" th:action="@{/quotes}" method="post">
+                <div class="portal-card-title"><span th:text="#{quotes.new}">New sales quote</span></div>
+                <div class="row g-3">
+                    <div class="col-md-6"><label class="form-label" for="customerId" th:text="#{table.customer}">Customer</label>
+                        <select id="customerId" name="customerId" class="form-select" required>
+                            <option value="" th:text="#{select.chooseCustomer}">Choose customer</option>
+                            <option th:each="customer : ${customers}" th:value="${customer.id}" th:text="${customer.businessName}"></option>
+                        </select></div>
+                    <div class="col-md-3"><label class="form-label" for="quoteNumber" th:text="#{quotes.number}">Quote number</label>
+                        <input id="quoteNumber" name="quoteNumber" class="form-control" th:value="${suggestedNumber}" maxlength="80" required></div>
+                    <div class="col-md-3"><label class="form-label" for="taxRegime" th:text="#{invoice.taxRegime}">Tax treatment</label>
+                        <select id="taxRegime" name="taxRegime" class="form-select">
+                            <option value="" th:text="#{quotes.customerTaxDefault}">Customer / company default</option>
+                            <option th:each="regime : ${regimes}" th:value="${regime.code()}" th:text="${regime.name()}"></option>
+                        </select></div>
+                    <div class="col-md-3"><label class="form-label" for="quoteDate" th:text="#{quotes.date}">Quote date</label>
+                        <input id="quoteDate" name="quoteDate" type="date" class="form-control" th:value="${today}" required></div>
+                    <div class="col-md-3"><label class="form-label" for="validUntil" th:text="#{quotes.validUntil}">Valid until</label>
+                        <input id="validUntil" name="validUntil" type="date" class="form-control" th:value="${expiry}" required></div>
+                    <div class="col-md-3"><label class="form-label" for="paymentTermsDays" th:text="#{quotes.termsDays}">Payment terms (days)</label>
+                        <input id="paymentTermsDays" name="paymentTermsDays" type="number" min="0" max="365" value="30" class="form-control" required></div>
+                </div>
+                <hr>
+                <h2 class="h5" th:text="#{quotes.lines}">Quote lines</h2>
+                <div id="quoteLineLabels" class="visually-hidden"
+                     th:attr="data-description-label=#{form.description},data-quantity-label=#{form.quantity},data-price-label=#{form.unitPrice}"></div>
+                <div class="row g-2 align-items-end mb-2">
+                    <div class="col-md-6"><label class="form-label" for="description1" th:text="#{form.description}">Description</label>
+                        <input id="description1" name="descriptions" class="form-control" maxlength="1000" required></div>
+                    <div class="col-md-3"><label class="form-label" for="quantity1" th:text="#{form.quantity}">Quantity</label>
+                        <input id="quantity1" name="quantities" type="number" step="0.01" min="0.01" value="1" class="form-control" required></div>
+                    <div class="col-md-3"><label class="form-label" for="price1" th:text="#{form.unitPrice}">Unit price</label>
+                        <input id="price1" name="unitPrices" type="number" step="0.01" min="0" class="form-control" required></div>
+                </div>
+                <div id="moreQuoteLines"></div>
+                <button type="button" class="btn-portal btn-ghost btn-sm" data-bs-toggle="tooltip"
+                        th:title="#{quotes.action.addLine}" th:attr="aria-label=#{quotes.action.addLine}"
+                        onclick="addQuoteLine()"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                <div class="mt-3"><label class="form-label" for="notes" th:text="#{form.optionalNotes}">Notes</label>
+                    <textarea id="notes" name="notes" class="form-control" maxlength="1000"></textarea></div>
+                <div class="d-flex gap-2 mt-3">
+                    <button class="btn-portal" type="submit" data-bs-toggle="tooltip" th:title="#{quotes.action.save}"
+                            th:attr="aria-label=#{quotes.action.save}"><i class="bi bi-check-lg" aria-hidden="true"></i></button>
+                    <a class="btn-portal btn-ghost" th:href="@{/quotes}" data-bs-toggle="tooltip"
+                       th:title="#{quotes.action.back}" th:attr="aria-label=#{quotes.action.back}">
+                        <i class="bi bi-arrow-left" aria-hidden="true"></i></a>
+                </div>
+            </form>
+        </section>
+    </main>
+</div>
+<script>
+let quoteLineCount = 1;
+function addQuoteLine() {
+    const n = ++quoteLineCount, wrap = document.createElement('div');
+    const labels = document.getElementById('quoteLineLabels').dataset;
+    wrap.className = 'row g-2 align-items-end mb-2';
+    [
+        ['col-md-6', 'description' + n, 'descriptions', 'text', labels.descriptionLabel],
+        ['col-md-3', 'quantity' + n, 'quantities', 'number', labels.quantityLabel],
+        ['col-md-3', 'price' + n, 'unitPrices', 'number', labels.priceLabel]
+    ].forEach(function (field) {
+        const column = document.createElement('div');
+        column.className = field[0];
+        const label = document.createElement('label');
+        label.className = 'visually-hidden';
+        label.htmlFor = field[1];
+        label.textContent = field[4];
+        const input = document.createElement('input');
+        input.id = field[1];
+        input.name = field[2];
+        input.type = field[3];
+        input.className = 'form-control';
+        input.setAttribute('aria-label', field[4]);
+        if (field[3] === 'number') {
+            input.step = '0.01';
+            input.min = field[2] === 'quantities' ? '0.01' : '0';
+            if (field[2] === 'quantities') input.value = '1';
+        } else {
+            input.maxLength = 1000;
+        }
+        column.append(label, input);
+        wrap.appendChild(column);
+    });
+    document.getElementById('moreQuoteLines').appendChild(wrap);
+}
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function (element) { new bootstrap.Tooltip(element); });
+});
+</script>
+</body>
+</html>

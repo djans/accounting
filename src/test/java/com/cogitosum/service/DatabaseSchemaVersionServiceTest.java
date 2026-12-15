@@ -10,6 +10,8 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DatabaseSchemaVersionServiceTest {
@@ -45,10 +47,39 @@ class DatabaseSchemaVersionServiceTest {
         try (var connection = dataSource.getConnection();
              var statement = connection.createStatement()) {
             statement.execute("CREATE TABLE invoices (id BIGINT PRIMARY KEY)");
+            statement.execute("CREATE TABLE invoice_final_pdfs ("
+                    + "invoice_id BIGINT NOT NULL PRIMARY KEY, pdf_data BLOB NOT NULL, created_at TIMESTAMP NOT NULL)");
+            statement.execute("CREATE TABLE document_attachments ("
+                    + "id BIGINT PRIMARY KEY, company_id BIGINT NOT NULL, invoice_id BIGINT, bill_id BIGINT, "
+                    + "filename VARCHAR(255) NOT NULL, content_type VARCHAR(100) NOT NULL, "
+                    + "content_length BIGINT NOT NULL, created_at TIMESTAMP NOT NULL)");
+            statement.execute("CREATE TABLE document_attachment_contents ("
+                    + "attachment_id BIGINT PRIMARY KEY, content BLOB NOT NULL)");
             statement.execute("CREATE TABLE bills (id BIGINT PRIMARY KEY)");
+            statement.execute("CREATE TABLE bill_line_items (id BIGINT PRIMARY KEY)");
+            statement.execute("CREATE TABLE credit_card_charges (id BIGINT PRIMARY KEY)");
+            statement.execute("CREATE TABLE cheque_expenses (id BIGINT PRIMARY KEY)");
+            statement.execute("CREATE TABLE tax_items (id BIGINT PRIMARY KEY)");
             statement.execute("CREATE TABLE companies (id BIGINT PRIMARY KEY)");
             statement.execute("CREATE TABLE chart_of_accounts (id BIGINT PRIMARY KEY)");
+            statement.execute("CREATE TABLE bank_reconciliation_sessions (id BIGINT PRIMARY KEY)");
+            statement.execute("CREATE TABLE bank_reconciliation_report_lines ("
+                    + "id BIGINT PRIMARY KEY, session_id BIGINT NOT NULL, journal_entry_id BIGINT NOT NULL, "
+                    + "transaction_type VARCHAR(32) NOT NULL, transaction_date DATE NOT NULL, "
+                    + "document_number VARCHAR(100), name VARCHAR(255), description VARCHAR(500), "
+                    + "amount DECIMAL(19,2) NOT NULL, "
+                    + "CONSTRAINT uk_bank_reconciliation_report_journal_entry UNIQUE (journal_entry_id))");
+            statement.execute("CREATE TABLE general_journals (id BIGINT PRIMARY KEY, journal_number VARCHAR(255))");
+            statement.execute("CREATE TABLE fiscal_years ("
+                    + "id BIGINT PRIMARY KEY, company_id BIGINT NOT NULL, label VARCHAR(255) NOT NULL, "
+                    + "start_date DATE NOT NULL, end_date DATE NOT NULL, status VARCHAR(32) NOT NULL, "
+                    + "closing_journal_id BIGINT, closed_date DATE, closed_by VARCHAR(500), "
+                    + "net_income DECIMAL(19,2), created_at TIMESTAMP NOT NULL, updated_at TIMESTAMP NOT NULL)");
+            statement.execute("CREATE TABLE tax_filing_periods ("
+                    + "id BIGINT PRIMARY KEY, company_id BIGINT, status VARCHAR(32), net_owing DECIMAL(19,2), "
+                    + "paid_date DATE, payment_journal_id BIGINT)");
             statement.execute("CREATE TABLE bank_transactions (id BIGINT PRIMARY KEY, company_id BIGINT)");
+            statement.execute("CREATE TABLE journal_entries (id BIGINT PRIMARY KEY)");
             statement.execute("CREATE TABLE payments (id BIGINT PRIMARY KEY)");
             statement.execute("CREATE TABLE app_users (id BIGINT PRIMARY KEY, role VARCHAR(32) NOT NULL)");
             statement.execute("CREATE TABLE user_company_memberships ("
@@ -64,20 +95,93 @@ class DatabaseSchemaVersionServiceTest {
         DatabaseSchemaVersionService.Status status = service.getStatus();
 
         assertEquals("1.0.0", status.currentVersion());
-        assertEquals("1.15.0", status.latestVersion());
+        assertEquals("1.28.0", status.latestVersion());
         assertTrue(status.updateAvailable());
-        assertEquals(16, status.versions().size());
+        assertEquals(29, status.versions().size());
         assertTrue(status.requiresBackup());
         assertEquals("1.1.0", status.pendingMigrations().get(0).version().toString());
     }
 
     @Test
-    void appliesEveryPendingMigrationAndAdvancesLedger() {
+    void appliesEveryPendingMigrationAndAdvancesLedger() throws java.sql.SQLException {
+        try (var connection = dataSource.getConnection();
+             var statement = connection.createStatement()) {
+            statement.execute("INSERT INTO companies (id) VALUES (900)");
+            statement.execute("INSERT INTO invoices (id) VALUES (900)");
+            byte[] attachmentBytes = "legacy attachment content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            byte[] finalPdfBytes = "legacy final PDF content".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            try (var attachment = connection.prepareStatement("""
+                    INSERT INTO document_attachments
+                        (id, company_id, invoice_id, filename, content_type, content_length, created_at)
+                    VALUES (900, 900, 900, 'legacy.pdf', 'application/pdf', ?, CURRENT_TIMESTAMP)
+                    """);
+                 var attachmentContent = connection.prepareStatement(
+                         "INSERT INTO document_attachment_contents (attachment_id, content) VALUES (900, ?)")) {
+                attachment.setLong(1, attachmentBytes.length);
+                attachment.executeUpdate();
+                attachmentContent.setBytes(1, attachmentBytes);
+                attachmentContent.executeUpdate();
+            }
+            try (var finalPdf = connection.prepareStatement(
+                    "INSERT INTO invoice_final_pdfs (invoice_id, pdf_data, created_at) VALUES (900, ?, CURRENT_TIMESTAMP)")) {
+                finalPdf.setBytes(1, finalPdfBytes);
+                finalPdf.executeUpdate();
+            }
+            statement.execute("""
+                    INSERT INTO fiscal_years (
+                        id, company_id, label, start_date, end_date, status, closing_journal_id,
+                        closed_date, closed_by, net_income, created_at, updated_at)
+                    VALUES (900, 900, 'Legacy closed year', DATE '2025-01-01', DATE '2025-12-31',
+                            'CLOSED', NULL, DATE '2026-01-03', 'legacy-closer', 125.50,
+                            TIMESTAMP '2025-01-01 00:00:00', TIMESTAMP '2026-01-03 12:00:00')
+                    """);
+        }
+
         DatabaseSchemaVersionService.Status status = service.applyPendingMigrations();
 
-        assertEquals("1.15.0", status.currentVersion());
+        assertEquals("1.28.0", status.currentVersion());
         assertTrue(status.upToDate());
         assertFalse(status.updateAvailable());
+        try (var connection = dataSource.getConnection();
+             var statement = connection.createStatement()) {
+            statement.executeQuery("SELECT vendor_document_reference FROM bills");
+            statement.executeQuery("SELECT vendor_document_reference FROM credit_card_charges");
+            statement.executeQuery("SELECT statement_reference, journal_id FROM card_liability_settlements");
+            statement.executeQuery("SELECT order_number, vendor_id, status FROM purchase_orders");
+            statement.executeQuery("SELECT quantity, unit_price, line_total FROM purchase_order_lines");
+            statement.executeQuery("SELECT tax_item_code, tax_rate, tax_amount FROM purchase_order_tax_lines");
+            statement.executeQuery("SELECT receipt_date, reference, status FROM purchase_order_receipts");
+            statement.executeQuery("SELECT quantity, received_amount FROM purchase_order_receipt_lines");
+            statement.executeQuery("SELECT tax_rate_snapshot, tax_for_sales_snapshot, "
+                    + "tax_for_purchases_snapshot, tax_sales_return_line_snapshot, "
+                    + "tax_purchase_return_line_snapshot, tax_agency_snapshot_id, "
+                    + "tax_payable_account_snapshot_id, tax_itc_account_snapshot_id FROM journal_entries");
+            statement.executeQuery("SELECT bill_id, bill_line_item_id, quantity, total_amount "
+                    + "FROM purchase_order_bill_allocations");
+            statement.executeQuery("SELECT period_id, type, amount, settlement_date, journal_id, posted_by "
+                    + "FROM tax_filing_settlements");
+            statement.executeQuery("SELECT bank_statement_account_id_hash FROM chart_of_accounts");
+            statement.executeQuery("SELECT status, reopen_state_captured, reopened_at, reopened_by, reopen_reason "
+                    + "FROM bank_reconciliation_sessions");
+            statement.executeQuery("SELECT statement_transaction_id, statement_transaction_date, "
+                    + "statement_description, statement_reference, statement_fit_id, statement_source_hash, "
+                    + "statement_amount, source_document_type, source_document_id, source_status_before "
+                    + "FROM bank_reconciliation_report_lines");
+            try (var audit = statement.executeQuery("""
+                    SELECT company_id, fiscal_year_id, event_type, event_date, actor,
+                           fiscal_year_label, fiscal_year_start_date, fiscal_year_end_date,
+                           net_income, journal_number
+                    FROM fiscal_year_audit_events WHERE fiscal_year_id = 900
+                    """)) {
+                assertTrue(audit.next());
+                assertEquals(900L, audit.getLong("company_id"));
+                assertEquals("CLOSED", audit.getString("event_type"));
+                assertEquals("legacy-closer", audit.getString("actor"));
+                assertEquals("Legacy closed year", audit.getString("fiscal_year_label"));
+                assertEquals(125.50, audit.getBigDecimal("net_income").doubleValue(), 0.001);
+                assertFalse(audit.next());
+            }
+        }
         try (var connection = dataSource.getConnection();
              var statement = connection.createStatement()) {
             statement.executeQuery("SELECT tax_regime FROM invoices");
@@ -85,9 +189,30 @@ class DatabaseSchemaVersionServiceTest {
             statement.executeQuery("SELECT cancellation_reason, cancelled_at FROM bills");
             statement.executeQuery("SELECT logo_data, logo_content_type FROM companies");
             statement.executeQuery("SELECT id, company_id, template_data FROM invoice_templates");
-            statement.executeQuery("SELECT invoice_id, pdf_data, created_at FROM invoice_final_pdfs");
+            statement.executeQuery("SELECT invoice_id, pdf_data, pdf_sha256, created_by, created_at "
+                    + "FROM invoice_final_pdfs");
+            statement.executeQuery("SELECT company_id, event_type, target_type, invoice_id, bill_id, "
+                    + "content_sha256, occurred_at, actor FROM document_audit_events");
+            statement.executeQuery("SELECT token_hash, requested_by, company_id, expires_at_epoch, encrypted_package "
+                    + "FROM migration_import_previews");
+            try (var hashes = statement.executeQuery("""
+                    SELECT attachment.content_sha256 AS attachment_hash,
+                           final_pdf.pdf_sha256 AS pdf_hash
+                    FROM document_attachments attachment
+                    JOIN invoice_final_pdfs final_pdf ON final_pdf.invoice_id = attachment.invoice_id
+                    WHERE attachment.id = 900
+                    """)) {
+                assertTrue(hashes.next());
+                assertEquals(DocumentAuditService.sha256(
+                        "legacy attachment content".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                        hashes.getString("attachment_hash"));
+                assertEquals(DocumentAuditService.sha256(
+                        "legacy final PDF content".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                        hashes.getString("pdf_hash"));
+            }
             statement.executeQuery("SELECT fit_id, suggested_category_id, categorization_rule_id, category_reviewed "
                     + "FROM bank_transactions");
+            statement.executeQuery("SELECT matched_journal_entry_id FROM bank_transactions");
             statement.executeQuery("SELECT match_text FROM bank_categorization_rules");
             statement.executeQuery("SELECT credit_note_number, invoice_id, status FROM credit_notes");
             statement.executeQuery("SELECT description, quantity, unit_price FROM credit_note_line_items");
@@ -102,6 +227,21 @@ class DatabaseSchemaVersionServiceTest {
             statement.executeQuery("SELECT snapshot_id, symbol, quantity, market_value FROM investment_positions");
             statement.executeQuery("SELECT from_institution_id, to_institution_id, transfer_date, amount "
                     + "FROM investment_transfers");
+            statement.executeQuery("SELECT quote_number, quote_date, valid_until, converted_invoice_id FROM sales_quotes");
+            statement.executeQuery("SELECT quote_id, line_number, description, unit_price FROM sales_quote_lines");
+            statement.executeQuery("SELECT quote_id, tax_item_code, tax_rate, sales_return_line, tax_amount "
+                    + "FROM sales_quote_tax_lines");
+            statement.executeQuery("SELECT credited_amount FROM bills");
+            statement.executeQuery("SELECT credit_number, source_bill_id, status, total_amount "
+                    + "FROM supplier_credit_notes");
+            statement.executeQuery("SELECT source_bill_line_id, net_amount FROM supplier_credit_lines");
+            statement.executeQuery("SELECT tax_item_code, agency_code, payable_account_number, "
+                    + "itc_account_number, tax_amount "
+                    + "FROM supplier_credit_tax_lines");
+            statement.executeQuery("SELECT credit_note_id, target_bill_id, amount "
+                    + "FROM supplier_credit_allocations");
+            statement.executeQuery("SELECT credit_note_id, bank_account_id, amount, journal_id "
+                    + "FROM supplier_credit_refunds");
             try (var customer = statement.executeQuery(
                     "SELECT " + CUSTOMER_PROFILE_COLUMNS + ", business_name, account_number "
                             + "FROM customers WHERE id = 1")) {
@@ -131,6 +271,30 @@ class DatabaseSchemaVersionServiceTest {
     }
 
     @Test
+    void preservesExistingTaxProvincesWhenApplyingTheQuebecDefaultMigration() throws java.sql.SQLException {
+        try (var connection = dataSource.getConnection();
+             var statement = connection.createStatement()) {
+            statement.execute("ALTER TABLE companies ADD COLUMN default_tax_province VARCHAR(2) NOT NULL DEFAULT 'ON'");
+            statement.execute("INSERT INTO companies (id, default_tax_province) "
+                    + "VALUES (10, 'ON'), (11, 'QC'), (12, 'BC')");
+        }
+
+        service.applyPendingMigrations();
+
+        try (var connection = dataSource.getConnection();
+             var statement = connection.createStatement();
+             var results = statement.executeQuery(
+                     "SELECT default_tax_province FROM companies ORDER BY id")) {
+            assertTrue(results.next());
+            assertEquals("ON", results.getString(1));
+            assertTrue(results.next());
+            assertEquals("QC", results.getString(1));
+            assertTrue(results.next());
+            assertEquals("BC", results.getString(1));
+        }
+    }
+
+    @Test
     void ensuresCompanyColumnsAreAvailableBeforeAuthenticationWithoutAdvancingTheLedger() throws Exception {
         service.ensureCompanyProfileColumnsBeforeAuthentication();
 
@@ -156,7 +320,7 @@ class DatabaseSchemaVersionServiceTest {
 
         DatabaseSchemaVersionService.Status status = service.applyPendingMigrations();
 
-        assertEquals("1.15.0", status.currentVersion());
+        assertEquals("1.28.0", status.currentVersion());
         assertTrue(status.upToDate());
     }
 
@@ -171,9 +335,46 @@ class DatabaseSchemaVersionServiceTest {
                 statement.execute("CREATE TABLE invoices (id INTEGER PRIMARY KEY, "
                         + "invoice_date DATE, due_date DATE)");
                 statement.execute("CREATE TABLE bills (id INTEGER PRIMARY KEY)");
+                statement.execute("CREATE TABLE credit_card_charges (id INTEGER PRIMARY KEY)");
+                statement.execute("CREATE TABLE cheque_expenses (id INTEGER PRIMARY KEY)");
+                statement.execute("CREATE TABLE tax_items (id INTEGER PRIMARY KEY)");
                 statement.execute("CREATE TABLE companies (id INTEGER PRIMARY KEY)");
                 statement.execute("CREATE TABLE chart_of_accounts (id INTEGER PRIMARY KEY)");
+                statement.execute("CREATE TABLE bank_reconciliation_sessions (id INTEGER PRIMARY KEY)");
+                statement.execute("""
+                        CREATE TABLE bank_reconciliation_report_lines (
+                            id INTEGER PRIMARY KEY,
+                            session_id BIGINT NOT NULL,
+                            journal_entry_id BIGINT NOT NULL,
+                            transaction_type VARCHAR(32) NOT NULL,
+                            transaction_date DATE NOT NULL,
+                            document_number VARCHAR(100),
+                            name VARCHAR(255),
+                            description VARCHAR(500),
+                            amount DECIMAL(19,2) NOT NULL,
+                            custom_reference VARCHAR(30),
+                            CONSTRAINT uk_bank_reconciliation_report_journal_entry UNIQUE (journal_entry_id),
+                            FOREIGN KEY (session_id) REFERENCES bank_reconciliation_sessions (id)
+                        )
+                        """);
+                statement.execute("CREATE INDEX custom_idx_report_amount "
+                        + "ON bank_reconciliation_report_lines (amount)");
+                statement.execute("INSERT INTO bank_reconciliation_sessions (id) VALUES (1)");
+                statement.execute("INSERT INTO bank_reconciliation_report_lines "
+                        + "(id, session_id, journal_entry_id, transaction_type, transaction_date, amount, custom_reference) "
+                        + "VALUES (101, 1, 9001, 'PAYMENT', '2026-10-10', 25.00, 'legacy')");
+                statement.execute("CREATE TABLE general_journals ("
+                        + "id INTEGER PRIMARY KEY, journal_number VARCHAR(255))");
+                statement.execute("CREATE TABLE fiscal_years ("
+                        + "id INTEGER PRIMARY KEY, company_id BIGINT NOT NULL, label VARCHAR(255) NOT NULL, "
+                        + "start_date DATE NOT NULL, end_date DATE NOT NULL, status VARCHAR(32) NOT NULL, "
+                        + "closing_journal_id BIGINT, closed_date DATE, closed_by VARCHAR(500), "
+                        + "net_income DECIMAL(19,2), created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)");
+                statement.execute("CREATE TABLE tax_filing_periods ("
+                        + "id INTEGER PRIMARY KEY, company_id BIGINT, status VARCHAR(32), "
+                        + "net_owing DECIMAL(19,2), paid_date DATE, payment_journal_id BIGINT)");
                 statement.execute("CREATE TABLE bank_transactions (id INTEGER PRIMARY KEY, company_id BIGINT)");
+                statement.execute("CREATE TABLE journal_entries (id INTEGER PRIMARY KEY)");
                 statement.execute("CREATE TABLE payments (id INTEGER PRIMARY KEY)");
                 statement.execute("CREATE TABLE app_users (id INTEGER PRIMARY KEY, role VARCHAR(32) NOT NULL)");
                 statement.execute("CREATE TABLE user_company_memberships ("
@@ -193,7 +394,7 @@ class DatabaseSchemaVersionServiceTest {
             DatabaseSchemaVersionService sqliteService = new DatabaseSchemaVersionService(sqliteDataSource);
             DatabaseSchemaVersionService.Status status = sqliteService.applyPendingMigrations();
 
-            assertEquals("1.15.0", status.currentVersion());
+            assertEquals("1.28.0", status.currentVersion());
             assertTrue(status.upToDate());
             try (var connection = sqliteDataSource.getConnection();
                  var statement = connection.createStatement()) {
@@ -202,9 +403,19 @@ class DatabaseSchemaVersionServiceTest {
                 statement.executeQuery("SELECT cancellation_reason, cancelled_at FROM bills");
                 statement.executeQuery("SELECT logo_data, logo_content_type FROM companies");
                 statement.executeQuery("SELECT id, company_id, template_data FROM invoice_templates");
-                statement.executeQuery("SELECT invoice_id, pdf_data, created_at FROM invoice_final_pdfs");
+                statement.executeQuery("SELECT invoice_id, pdf_data, pdf_sha256, created_by, created_at "
+                        + "FROM invoice_final_pdfs");
+                statement.executeQuery("SELECT company_id, event_type, target_type, invoice_id, bill_id, "
+                        + "content_sha256, occurred_at, actor FROM document_audit_events");
+                statement.executeQuery("SELECT token_hash, requested_by, company_id, expires_at_epoch, encrypted_package "
+                        + "FROM migration_import_previews");
                 statement.executeQuery("SELECT fit_id, suggested_category_id, categorization_rule_id, category_reviewed "
                         + "FROM bank_transactions");
+                statement.executeQuery("SELECT matched_journal_entry_id FROM bank_transactions");
+                statement.executeQuery("SELECT tax_rate_snapshot, tax_for_sales_snapshot, "
+                        + "tax_for_purchases_snapshot, tax_sales_return_line_snapshot, "
+                        + "tax_purchase_return_line_snapshot, tax_agency_snapshot_id, "
+                        + "tax_payable_account_snapshot_id, tax_itc_account_snapshot_id FROM journal_entries");
                 statement.executeQuery("SELECT credit_note_number, invoice_id, status FROM credit_notes");
                 statement.executeQuery("SELECT description, quantity, unit_price FROM credit_note_line_items");
                 statement.executeQuery("SELECT ar_account_id FROM payments");
@@ -216,6 +427,43 @@ class DatabaseSchemaVersionServiceTest {
                         + "FROM investment_positions");
                 statement.executeQuery("SELECT from_institution_id, to_institution_id, transfer_date, amount "
                         + "FROM investment_transfers");
+                statement.executeQuery("SELECT period_id, type, amount, settlement_date, journal_id, posted_by "
+                        + "FROM tax_filing_settlements");
+                try (var report = statement.executeQuery(
+                        "SELECT session_id, journal_entry_id, custom_reference, statement_transaction_id "
+                                + "FROM bank_reconciliation_report_lines WHERE id = 101")) {
+                    assertTrue(report.next());
+                    assertEquals(1, report.getInt("session_id"));
+                    assertEquals(9001, report.getInt("journal_entry_id"));
+                    assertEquals("legacy", report.getString("custom_reference"));
+                    assertNull(report.getObject("statement_transaction_id"));
+                }
+                statement.execute("INSERT INTO bank_reconciliation_sessions (id) VALUES (2)");
+                statement.execute("INSERT INTO bank_reconciliation_report_lines "
+                        + "(id, session_id, journal_entry_id, transaction_type, transaction_date, amount) "
+                        + "VALUES (102, 2, 9001, 'PAYMENT', '2026-10-11', 25.00)");
+                assertThrows(java.sql.SQLException.class, () -> statement.execute(
+                        "INSERT INTO bank_reconciliation_report_lines "
+                                + "(id, session_id, journal_entry_id, transaction_type, transaction_date, amount) "
+                                + "VALUES (103, 2, 9001, 'PAYMENT', '2026-10-12', 25.00)"));
+                try (var indexes = statement.executeQuery("PRAGMA index_list(bank_reconciliation_report_lines)")) {
+                    boolean customIndexPreserved = false;
+                    while (indexes.next()) {
+                        customIndexPreserved |= "custom_idx_report_amount".equals(indexes.getString("name"));
+                    }
+                    assertTrue(customIndexPreserved);
+                }
+                statement.executeQuery("SELECT quote_number, quote_date, valid_until, converted_invoice_id FROM sales_quotes");
+                statement.executeQuery("SELECT quote_id, line_number, description, unit_price FROM sales_quote_lines");
+                statement.executeQuery("SELECT quote_id, tax_item_code, tax_rate, sales_return_line, tax_amount "
+                        + "FROM sales_quote_tax_lines");
+                statement.executeQuery("SELECT order_number, vendor_id, status FROM purchase_orders");
+                statement.executeQuery("SELECT quantity, unit_price, line_total FROM purchase_order_lines");
+                statement.executeQuery("SELECT tax_item_code, tax_rate, tax_amount FROM purchase_order_tax_lines");
+                statement.executeQuery("SELECT receipt_date, reference, status FROM purchase_order_receipts");
+                statement.executeQuery("SELECT quantity, received_amount FROM purchase_order_receipt_lines");
+                statement.executeQuery("SELECT bill_id, bill_line_item_id, quantity, total_amount "
+                        + "FROM purchase_order_bill_allocations");
                 try (var customer = statement.executeQuery(
                         "SELECT " + CUSTOMER_PROFILE_COLUMNS + ", business_name, account_number "
                                 + "FROM customers WHERE id = 1")) {
@@ -324,7 +572,7 @@ class DatabaseSchemaVersionServiceTest {
 
         DatabaseSchemaVersionService.Status status = service.applyPendingMigrations();
 
-        assertEquals("1.15.0", status.currentVersion());
+        assertEquals("1.28.0", status.currentVersion());
         try (var connection = dataSource.getConnection();
              var statement = connection.createStatement();
              var results = statement.executeQuery(
@@ -352,7 +600,7 @@ class DatabaseSchemaVersionServiceTest {
 
         DatabaseSchemaVersionService.Status status = service.applyPendingMigrations();
 
-        assertEquals("1.15.0", status.currentVersion());
+        assertEquals("1.28.0", status.currentVersion());
         try (var connection = dataSource.getConnection();
              var statement = connection.createStatement();
              var results = statement.executeQuery(

@@ -40,6 +40,22 @@ public class BankReconciliationSession implements CompanyOwned {
     @Column(name = "report_lines_captured", nullable = false)
     private boolean reportLinesCaptured;
 
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private BankReconciliationStatus status = BankReconciliationStatus.COMPLETED;
+
+    @Column(name = "reopen_state_captured", nullable = false)
+    private boolean reopenStateCaptured;
+
+    @Column(name = "reopened_at")
+    private LocalDateTime reopenedAt;
+
+    @Column(name = "reopened_by", length = 255)
+    private String reopenedBy;
+
+    @Column(name = "reopen_reason", length = 500)
+    private String reopenReason;
+
     @Column(nullable = false)
     private LocalDateTime completedAt;
 
@@ -115,6 +131,46 @@ public class BankReconciliationSession implements CompanyOwned {
 
     public void setReportLinesCaptured(boolean reportLinesCaptured) {
         this.reportLinesCaptured = reportLinesCaptured;
+    }
+
+    public BankReconciliationStatus getStatus() {
+        return status;
+    }
+
+    public void setStatus(BankReconciliationStatus status) {
+        this.status = status;
+    }
+
+    public boolean isReopenStateCaptured() {
+        return reopenStateCaptured;
+    }
+
+    public void setReopenStateCaptured(boolean reopenStateCaptured) {
+        this.reopenStateCaptured = reopenStateCaptured;
+    }
+
+    public LocalDateTime getReopenedAt() {
+        return reopenedAt;
+    }
+
+    public void setReopenedAt(LocalDateTime reopenedAt) {
+        this.reopenedAt = reopenedAt;
+    }
+
+    public String getReopenedBy() {
+        return reopenedBy;
+    }
+
+    public void setReopenedBy(String reopenedBy) {
+        this.reopenedBy = reopenedBy;
+    }
+
+    public String getReopenReason() {
+        return reopenReason;
+    }
+
+    public void setReopenReason(String reopenReason) {
+        this.reopenReason = reopenReason;
     }
 
     public LocalDateTime getCompletedAt() {

@@ -32,6 +32,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
@@ -82,6 +84,12 @@ public class BillingSystemIntegrationTest {
 
     @Autowired
     private com.cogitosum.service.CurrentCompanyContext companyContext;
+
+    @Autowired
+    private com.cogitosum.service.InvoiceService invoiceService;
+
+    @Autowired
+    private com.cogitosum.service.FiscalYearService fiscalYearService;
 
     @Autowired
     private ObjectMapper objectMapper;
@@ -305,6 +313,14 @@ public class BillingSystemIntegrationTest {
     @Transactional
     public void paidInvoiceCreditCanBeRefundedAndPostsCashOutflow() throws Exception {
         var company = companyContext.requireCompany();
+        java.time.LocalDate refundDate = java.time.LocalDate.of(2097, 1, 2);
+        com.cogitosum.entity.FiscalYear fiscalYear = new com.cogitosum.entity.FiscalYear();
+        fiscalYear.setLabel("Refund integration FY " + java.util.UUID.randomUUID());
+        fiscalYear.setStartDate(java.time.LocalDate.of(2097, 1, 1));
+        fiscalYear.setEndDate(java.time.LocalDate.of(2097, 12, 31));
+        fiscalYear.setStatus(com.cogitosum.entity.FiscalYearStatus.OPEN);
+        fiscalYearService.createFiscalYear(fiscalYear);
+
         Customer customer = new Customer();
         customer.setName("Refund customer");
         customer.setEmail("credit-refund@example.test");
@@ -318,6 +334,8 @@ public class BillingSystemIntegrationTest {
         customer = customerRepository.save(customer);
 
         Invoice invoice = newDraftInvoice(company, customer, "INV-CREDIT-REFUND");
+        invoice.setInvoiceDate(java.time.LocalDate.of(2097, 1, 1));
+        invoice.setDueDate(java.time.LocalDate.of(2097, 1, 31));
         invoice.setStatus(InvoiceStatus.CREDITED);
         invoice.setPaidAmount(new java.math.BigDecimal("100.00"));
         invoice = invoiceRepository.save(invoice);
@@ -326,7 +344,7 @@ public class BillingSystemIntegrationTest {
         note.setCompany(company);
         note.setInvoice(invoice);
         note.setCreditNoteNumber("CN-REFUND-1");
-        note.setCreditNoteDate(java.time.LocalDate.now());
+        note.setCreditNoteDate(refundDate);
         note.setReason("Returned service");
         note.setStatus(CreditNoteStatus.ISSUED);
         note.setSubtotal(new java.math.BigDecimal("25.00"));
@@ -335,6 +353,7 @@ public class BillingSystemIntegrationTest {
         note.setQstAmount(java.math.BigDecimal.ZERO);
         note.setTotalAmount(new java.math.BigDecimal("25.00"));
         note = creditNoteRepository.save(note);
+        assertEquals(new java.math.BigDecimal("-25.00"), invoiceService.getCustomerBalance(customer.getId()));
 
         ensureTestAccount(company.getId(), "1100", "Accounts receivable",
                 AccountCategory.ACCOUNTS_RECEIVABLE);
@@ -353,7 +372,7 @@ public class BillingSystemIntegrationTest {
                         .with(user("test-admin@example.test").roles("ADMIN"))
                         .with(SecurityMockMvcRequestPostProcessors.csrf())
                         .param("amount", "25.00")
-                        .param("refundDate", java.time.LocalDate.now().toString())
+                        .param("refundDate", refundDate.toString())
                         .param("bankAccountId", bankAccount.getId().toString())
                         .param("paymentMethod", PaymentMethod.BANK_TRANSFER.name())
                         .param("transactionId", "BANK-REFUND-25")
@@ -365,8 +384,17 @@ public class BillingSystemIntegrationTest {
                 .findByCompanyIdAndCreditNoteIdOrderByRefundDateDescIdDesc(company.getId(), note.getId())
                 .stream().findFirst().orElseThrow();
         assertEquals(new java.math.BigDecimal("25.00"), refund.getAmount());
-        assertTrue(generalJournalRepository.findByCompanyIdAndReference(
-                company.getId(), "CREDIT-NOTE-REFUND-" + refund.getId()).isPresent());
+        authenticateTestCompanyUser();
+        assertEquals(new java.math.BigDecimal("0.00"), invoiceService.getCustomerBalance(customer.getId()));
+        var refundJournal = generalJournalRepository.findByCompanyIdAndReference(
+                company.getId(), "CREDIT-NOTE-REFUND-" + refund.getId()).orElseThrow();
+        assertEquals(com.cogitosum.entity.JournalStatus.POSTED, refundJournal.getStatus());
+        assertTrue(refundJournal.getEntries().stream().anyMatch(entry ->
+                entry.getAccount().getId().equals(bankAccount.getId())
+                        && entry.getCredit().compareTo(new java.math.BigDecimal("25.00")) == 0));
+        assertTrue(refundJournal.getEntries().stream().anyMatch(entry ->
+                "1100".equals(entry.getAccount().getAccountNumber())
+                        && entry.getDebit().compareTo(new java.math.BigDecimal("25.00")) == 0));
         mockMvc.perform(get("/credit-notes/{id}", note.getId())
                         .with(user("test-admin@example.test").roles("ADMIN")))
                 .andExpect(status().isOk())
@@ -411,6 +439,7 @@ public class BillingSystemIntegrationTest {
         note.setQstAmount(java.math.BigDecimal.ZERO);
         note.setTotalAmount(new java.math.BigDecimal("25.00"));
         note = creditNoteRepository.save(note);
+        assertEquals(new java.math.BigDecimal("75.00"), invoiceService.getCustomerBalance(customer.getId()));
         ensureTestAccount(company.getId(), "1089", "Allocation test bank", AccountCategory.BANK);
 
         mockMvc.perform(get("/credit-notes/{id}", note.getId())
@@ -420,6 +449,7 @@ public class BillingSystemIntegrationTest {
                         "Apply credit to another invoice")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("INV-CREDIT-TARGET")));
 
+        long journalCountBeforeAllocation = generalJournalRepository.findAllByCompanyId(company.getId()).size();
         mockMvc.perform(post("/credit-notes/{id}/allocate", note.getId())
                         .with(user("test-admin@example.test").roles("ADMIN"))
                         .with(SecurityMockMvcRequestPostProcessors.csrf())
@@ -434,6 +464,10 @@ public class BillingSystemIntegrationTest {
                 .stream().findFirst().orElseThrow();
         assertEquals(new java.math.BigDecimal("25.00"), allocation.getAmount());
         assertEquals(targetInvoice.getId(), allocation.getTargetInvoice().getId());
+        authenticateTestCompanyUser();
+        assertEquals(new java.math.BigDecimal("75.00"), invoiceService.getCustomerBalance(customer.getId()));
+        assertEquals(journalCountBeforeAllocation,
+                generalJournalRepository.findAllByCompanyId(company.getId()).size());
         Invoice updatedTarget = invoiceRepository.findByIdAndCompanyId(
                 targetInvoice.getId(), company.getId()).orElseThrow();
         assertEquals(InvoiceStatus.PARTIALLY_PAID, updatedTarget.getStatus());
@@ -458,6 +492,8 @@ public class BillingSystemIntegrationTest {
         Invoice reopenedTarget = invoiceRepository.findByIdAndCompanyId(
                 targetInvoice.getId(), company.getId()).orElseThrow();
         assertEquals(InvoiceStatus.SENT, reopenedTarget.getStatus());
+        authenticateTestCompanyUser();
+        assertEquals(new java.math.BigDecimal("75.00"), invoiceService.getCustomerBalance(customer.getId()));
         mockMvc.perform(get("/credit-notes/{id}", note.getId())
                         .with(user("test-admin@example.test").roles("ADMIN")))
                 .andExpect(status().isOk())
@@ -737,6 +773,11 @@ public class BillingSystemIntegrationTest {
         invoice.setQstAmount(java.math.BigDecimal.ZERO);
         invoice.setTotalAmount(new java.math.BigDecimal("100.00"));
         return invoice;
+    }
+
+    private void authenticateTestCompanyUser() {
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated("test-admin@example.test", null, java.util.List.of()));
     }
 
     private ChartOfAccount ensureTestAccount(Long companyId, String accountNumber, String accountName,

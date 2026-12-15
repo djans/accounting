@@ -194,11 +194,13 @@ public class TransferService {
     }
 
     private boolean isTransferAccount(ChartOfAccount account) {
-        return account.getAccountType() == AccountType.ASSET
-                || account.getAccountType() == AccountType.LIABILITY
-                || account.getAccountType() == AccountType.EQUITY
-                || account.getCategory() == AccountCategory.BANK
-                || account.getCategory() == AccountCategory.CREDIT_CARD;
+        if (account.getCurrency() != null && !"CAD".equalsIgnoreCase(account.getCurrency())) {
+            return false;
+        }
+        return (account.getAccountType() == AccountType.ASSET
+                && account.getCategory() == AccountCategory.BANK)
+                || (account.getAccountType() == AccountType.LIABILITY
+                && account.getCategory() == AccountCategory.CREDIT_CARD);
     }
 
     private void requireStatus(Transfer transfer, TransferStatus expected, String message) {

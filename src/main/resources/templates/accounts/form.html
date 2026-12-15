@@ -59,9 +59,28 @@
                                 <label th:text="#{form.currency}">Devise</label>
                                 <select th:field="*{currency}">
                                     <option value="CAD" th:text="#{option.currency.cad}">Dollar Canadien (CAD)</option>
-                                    <option value="USD" th:text="#{option.currency.usd}">Dollar Américain (USD)</option>
-                                    <option value="EUR" th:text="#{option.currency.eur}">Euro (EUR)</option>
                                 </select>
+                            </div>
+                            <div class="form-field full">
+                                <label for="bankStatementAccountId" th:text="#{form.bankStatementAccountId}">
+                                    Bank statement account identifier (OFX)
+                                </label>
+                                <input id="bankStatementAccountId" type="password" name="bankStatementAccountId"
+                                       maxlength="255" autocomplete="off"
+                                       th:placeholder="#{form.bankStatementAccountIdPlaceholder}"/>
+                                <small class="form-text" th:text="${bankStatementAccountConfigured}
+                                        ? #{form.bankStatementAccountConfigured}
+                                        : #{form.bankStatementAccountNotConfigured}">
+                                    Optional OFX account identifier. Stored as a one-way hash.
+                                </small>
+                                <label th:if="${not isNew and bankStatementAccountConfigured}"
+                                       class="d-flex align-items-center gap-2 mt-2">
+                                    <input type="checkbox" name="clearBankStatementAccountId" value="true"
+                                           class="form-check-input"/>
+                                    <span th:text="#{form.clearBankStatementAccountId}">
+                                        Remove the configured statement identifier
+                                    </span>
+                                </label>
                             </div>
                             <div class="form-field">
                                 <label th:text="#{form.status}">Statut</label>
@@ -105,7 +124,10 @@
                     </div>
 
                     <div class="form-actions mt-4">
-                        <a th:href="@{/accounts}" class="btn-portal btn-ghost" th:text="#{btn.cancel}">Annuler</a>
+                        <a th:href="@{/accounts}" class="btn-portal btn-ghost"
+                           th:title="#{btn.cancel}" th:attr="aria-label=#{btn.cancel}">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </a>
                         <button type="submit" class="btn-portal btn-icon-action btn-icon-save"
                                 th:title="#{btn.save}" th:attr="aria-label=#{btn.save}">
                             <i class="bi bi-check-lg" aria-hidden="true"></i>

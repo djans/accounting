@@ -1,0 +1,11 @@
+package com.cogitosum.entity;
+
+public enum DocumentAuditEventType {
+    ATTACHMENT_UPLOADED,
+    ATTACHMENT_DOWNLOADED,
+    ATTACHMENT_DELETED,
+    INVOICE_FINAL_PDF_CREATED,
+    INVOICE_PDF_DOWNLOADED,
+    INVOICE_PDF_EXPORTED,
+    DATABASE_RESTORED
+}

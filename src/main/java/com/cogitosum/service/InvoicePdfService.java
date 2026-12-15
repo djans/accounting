@@ -1,16 +1,24 @@
 package com.cogitosum.service;
 
 import com.cogitosum.entity.Invoice;
+import com.cogitosum.entity.DocumentAuditEventType;
 import com.cogitosum.entity.InvoiceFinalPdf;
+import com.cogitosum.entity.InvoiceStatus;
 import com.cogitosum.repository.InvoiceFinalPdfRepository;
 import com.cogitosum.repository.InvoiceRepository;
 import com.cogitosum.config.LoggingCategory;
 import java.text.Normalizer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
+import java.time.LocalDateTime;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,34 +33,34 @@ public class InvoicePdfService {
     private final LibreOfficePdfConverter pdfConverter;
     private final InvoiceTemplateService invoiceTemplateService;
     private final InvoiceFinalPdfRepository finalPdfRepository;
+    private final DocumentAuditService auditService;
 
     public InvoicePdfService(InvoiceRepository invoiceRepository, CurrentCompanyContext companyContext,
                              InvoiceDocxTemplateRenderer templateRenderer, LibreOfficePdfConverter pdfConverter,
                              InvoiceTemplateService invoiceTemplateService,
-                             InvoiceFinalPdfRepository finalPdfRepository) {
+                             InvoiceFinalPdfRepository finalPdfRepository, DocumentAuditService auditService) {
         this.invoiceRepository = invoiceRepository;
         this.companyContext = companyContext;
         this.templateRenderer = templateRenderer;
         this.pdfConverter = pdfConverter;
         this.invoiceTemplateService = invoiceTemplateService;
         this.finalPdfRepository = finalPdfRepository;
+        this.auditService = auditService;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Optional<InvoicePdf> downloadInvoice(Long invoiceId) {
         return invoiceRepository.findByIdAndCompanyId(invoiceId, companyContext.requireCompanyId())
-                .map(invoice -> storedPdf(invoice)
-                        .orElseGet(() -> new InvoicePdf(createInvoicePdf(invoice), filenameFor(invoice))));
+                .map(invoice -> downloadablePdf(invoice, () -> createInvoicePdf(invoice)));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Optional<InvoicePdf> downloadInvoice(Long invoiceId, String templateId) {
         return invoiceRepository.findByIdAndCompanyId(invoiceId, companyContext.requireCompanyId())
-                .map(invoice -> storedPdf(invoice)
-                        .orElseGet(() -> new InvoicePdf(createInvoicePdf(invoice, templateId), filenameFor(invoice))));
+                .map(invoice -> downloadablePdf(invoice, () -> createInvoicePdf(invoice, templateId)));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public Optional<InvoicePdf> downloadStoredInvoice(Long invoiceId) {
         return invoiceRepository.findByIdAndCompanyId(invoiceId, companyContext.requireCompanyId())
                 .flatMap(this::storedPdf);
@@ -63,12 +71,63 @@ public class InvoicePdfService {
         if (invoiceId == null || pdfData == null || pdfData.length == 0) {
             throw new IllegalArgumentException("A saved invoice and non-empty PDF are required");
         }
-        finalPdfRepository.save(new InvoiceFinalPdf(invoiceId, pdfData));
+        Invoice invoice = invoiceRepository.findByIdAndCompanyId(invoiceId, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Invoice not found"));
+        if (invoice.getStatus() == InvoiceStatus.DRAFT || invoice.getStatus() == InvoiceStatus.CANCELLED) {
+            throw new IllegalStateException("Only an issued invoice can have a final PDF snapshot");
+        }
+        validateFinalPdf(pdfData);
+        String hash = sha256(pdfData);
+        String actor = companyContext.currentUser().getEmail();
+        finalPdfRepository.insertFinalSnapshot(invoiceId, pdfData, hash, actor, LocalDateTime.now());
+        auditService.record(invoice.getCompany(), DocumentAuditEventType.INVOICE_FINAL_PDF_CREATED,
+                "INVOICE_FINAL_PDF", invoiceId, invoiceId, null, filenameFor(invoice),
+                "application/pdf", (long) pdfData.length, hash);
     }
 
     private Optional<InvoicePdf> storedPdf(Invoice invoice) {
         return finalPdfRepository.findById(invoice.getId())
-                .map(finalPdf -> new InvoicePdf(finalPdf.getPdfData(), filenameFor(invoice)));
+                .map(finalPdf -> {
+                    byte[] content = finalPdf.getPdfData();
+                    if (content == null || !sha256(content).equals(finalPdf.getPdfSha256())) {
+                        throw new IllegalStateException("Final invoice PDF failed its integrity check");
+                    }
+                    auditService.record(invoice.getCompany(), DocumentAuditEventType.INVOICE_PDF_DOWNLOADED,
+                            "INVOICE_FINAL_PDF", invoice.getId(), invoice.getId(), null,
+                            filenameFor(invoice), "application/pdf", (long) content.length,
+                            finalPdf.getPdfSha256());
+                    return new InvoicePdf(content, filenameFor(invoice));
+                });
+    }
+
+    private InvoicePdf downloadablePdf(Invoice invoice, java.util.function.Supplier<byte[]> pdfGenerator) {
+        Optional<InvoicePdf> stored = storedPdf(invoice);
+        if (stored.isPresent()) {
+            return stored.get();
+        }
+        byte[] content = pdfGenerator.get();
+        auditService.record(invoice.getCompany(), DocumentAuditEventType.INVOICE_PDF_DOWNLOADED,
+                "INVOICE_PDF_PREVIEW", invoice.getId(), invoice.getId(), null, filenameFor(invoice),
+                "application/pdf", (long) content.length, sha256(content));
+        return new InvoicePdf(content, filenameFor(invoice));
+    }
+
+    private void validateFinalPdf(byte[] pdfData) {
+        try (PDDocument document = Loader.loadPDF(pdfData)) {
+            if (document.isEncrypted() || document.getNumberOfPages() == 0) {
+                throw new IllegalArgumentException("Final invoice PDF must be readable and contain at least one page");
+            }
+        } catch (java.io.IOException exception) {
+            throw new IllegalArgumentException("Final invoice PDF is invalid or unreadable", exception);
+        }
+    }
+
+    private String sha256(byte[] content) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
     }
 
     public byte[] createInvoicePdf(Invoice invoice) {

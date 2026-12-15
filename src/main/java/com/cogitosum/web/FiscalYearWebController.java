@@ -1,6 +1,5 @@
 package com.cogitosum.web;
 
-import com.cogitosum.entity.FiscalYear;
 import com.cogitosum.service.FiscalYearCloseService;
 import com.cogitosum.service.FiscalYearService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,11 +29,7 @@ public class FiscalYearWebController {
                          @RequestParam LocalDate endDate,
                          RedirectAttributes ra) {
         try {
-            FiscalYear fy = new FiscalYear();
-            fy.setLabel(label);
-            fy.setStartDate(startDate);
-            fy.setEndDate(endDate);
-            fiscalYearService.createFiscalYear(fy);
+            fiscalYearService.createFiscalYear(label, startDate, endDate);
             ra.addFlashAttribute("flashSuccess", "Exercice créé");
         } catch (Exception e) {
             ra.addFlashAttribute("flashError", "Impossible de créer l'exercice : " + e.getMessage());
@@ -47,6 +42,7 @@ public class FiscalYearWebController {
         return fiscalYearService.getById(id)
                 .map(fy -> {
                     model.addAttribute("fiscalYear", fy);
+                    model.addAttribute("auditEvents", fiscalYearService.getAuditHistory(id));
                     return "fiscal/detail";
                 })
                 .orElseGet(() -> {
@@ -58,7 +54,7 @@ public class FiscalYearWebController {
     @PostMapping("/{id}/close")
     public String close(@PathVariable Long id, RedirectAttributes ra) {
         try {
-            fiscalYearCloseService.close(id, "portal");
+            fiscalYearCloseService.close(id);
             ra.addFlashAttribute("flashSuccess", "Exercice clôturé. Écriture de clôture comptabilisée.");
         } catch (Exception e) {
             ra.addFlashAttribute("flashError", "Clôture impossible : " + e.getMessage());

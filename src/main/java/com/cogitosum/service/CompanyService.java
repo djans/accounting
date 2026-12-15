@@ -23,6 +23,7 @@ public class CompanyService {
     private final CompanyRepository companyRepository;
     private final CompanyMembershipRepository membershipRepository;
     private final CurrentCompanyContext companyContext;
+    private final CompanyDataDeletionService companyDataDeletionService;
     private final ChartOfAccountRepository accountRepository;
     private final TaxAgencyRepository agencyRepository;
     private final TaxItemRepository taxItemRepository;
@@ -32,6 +33,7 @@ public class CompanyService {
     public CompanyService(CompanyRepository companyRepository,
                           CompanyMembershipRepository membershipRepository,
                           CurrentCompanyContext companyContext,
+                          CompanyDataDeletionService companyDataDeletionService,
                           ChartOfAccountRepository accountRepository,
                           TaxAgencyRepository agencyRepository,
                           TaxItemRepository taxItemRepository,
@@ -40,6 +42,7 @@ public class CompanyService {
         this.companyRepository = companyRepository;
         this.membershipRepository = membershipRepository;
         this.companyContext = companyContext;
+        this.companyDataDeletionService = companyDataDeletionService;
         this.accountRepository = accountRepository;
         this.agencyRepository = agencyRepository;
         this.taxItemRepository = taxItemRepository;
@@ -83,6 +86,7 @@ public class CompanyService {
             company.setCurrency(source.getCurrency());
             company.setDefaultTaxProvince(source.getDefaultTaxProvince());
             company.setFiscalYearStartMonth(source.getFiscalYearStartMonth());
+            validateAccountingSettings(company);
         }
         company.setId(null);
         company.setCreatedAt(null);
@@ -173,8 +177,17 @@ public class CompanyService {
         return companyRepository.save(company);
     }
 
+    @Transactional
     public void deleteCompany(Long id) {
-        throw new UnsupportedOperationException("Companies cannot be deleted through the application");
+        companyContext.requireSuperAdmin();
+        if (!companyRepository.existsById(id)) {
+            throw new IllegalArgumentException("company.delete.error.notFound");
+        }
+        if (companyRepository.count() <= 1) {
+            throw new IllegalStateException("company.delete.error.last");
+        }
+        companyDataDeletionService.deleteCompanyData(id);
+        companyRepository.deleteById(id);
     }
 
     private void validateCompany(Company company) {
@@ -186,6 +199,28 @@ public class CompanyService {
             throw new IllegalArgumentException("Company identity, email, phone, and address fields are required");
         }
         company.setEmail(company.getEmail().trim());
+        validateAccountingSettings(company);
+    }
+
+    private void validateAccountingSettings(Company company) {
+        String currency = company.getCurrency();
+        if (currency == null || currency.isBlank()) {
+            company.setCurrency("CAD");
+        } else if (!"CAD".equalsIgnoreCase(currency.trim())) {
+            throw new IllegalArgumentException("Company accounting currency must be CAD");
+        } else {
+            company.setCurrency("CAD");
+        }
+
+        if (blank(company.getDefaultTaxProvince())) {
+            company.setDefaultTaxProvince("QC");
+        }
+        Integer fiscalYearStartMonth = company.getFiscalYearStartMonth();
+        if (fiscalYearStartMonth == null) {
+            company.setFiscalYearStartMonth(1);
+        } else if (fiscalYearStartMonth < 1 || fiscalYearStartMonth > 12) {
+            throw new IllegalArgumentException("Fiscal year start month must be between 1 and 12");
+        }
     }
 
     private Company editableCompany(Long id) {

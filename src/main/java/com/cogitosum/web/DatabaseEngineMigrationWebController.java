@@ -56,7 +56,6 @@ public class DatabaseEngineMigrationWebController {
                         migrationService.getSourceMysqlConnectionDetails();
                 model.addAttribute("mysqlSourceUrl", details.jdbcUrl());
                 model.addAttribute("mysqlSourceUsername", details.username());
-                model.addAttribute("mysqlSourcePassword", details.password());
             }
         } catch (MigrationException exception) {
             model.addAttribute("migrationPageError", message(exception.messageKey()));

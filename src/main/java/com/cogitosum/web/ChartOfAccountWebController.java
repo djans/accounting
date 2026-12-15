@@ -42,6 +42,7 @@ public class ChartOfAccountWebController {
         a.setActive(true);
         a.setCurrency("CAD");
         model.addAttribute("account", a);
+        model.addAttribute("bankStatementAccountConfigured", false);
         model.addAttribute("types", AccountType.values());
         model.addAttribute("categories", AccountCategory.values());
         model.addAttribute("accounts", chartOfAccountService.getAllAccounts());
@@ -93,6 +94,8 @@ public class ChartOfAccountWebController {
         return chartOfAccountService.getAccountById(id)
                 .map(a -> {
                     model.addAttribute("account", a);
+                    model.addAttribute("bankStatementAccountConfigured",
+                            a.getBankStatementAccountIdHash() != null);
                     model.addAttribute("types", AccountType.values());
                     model.addAttribute("categories", AccountCategory.values());
                     model.addAttribute("accounts", chartOfAccountService.getAllAccounts());
@@ -117,9 +120,11 @@ public class ChartOfAccountWebController {
     }
 
     @PostMapping("/{id}")
-    public String update(@PathVariable Long id, @ModelAttribute ChartOfAccount account, RedirectAttributes ra) {
+    public String update(@PathVariable Long id, @ModelAttribute ChartOfAccount account,
+                         @RequestParam(defaultValue = "false") boolean clearBankStatementAccountId,
+                         RedirectAttributes ra) {
         try {
-            chartOfAccountService.updateAccount(id, account);
+            chartOfAccountService.updateAccount(id, account, clearBankStatementAccountId);
             ra.addFlashAttribute("flashSuccess", "Account updated");
         } catch (Exception e) {
             ra.addFlashAttribute("flashError", "Could not update account: " + e.getMessage());
@@ -131,7 +136,7 @@ public class ChartOfAccountWebController {
     public String delete(@PathVariable Long id, RedirectAttributes ra) {
         try {
             chartOfAccountService.deleteAccount(id);
-            ra.addFlashAttribute("flashSuccess", "Account deleted");
+            ra.addFlashAttribute("flashSuccess", "Account deactivated");
         } catch (Exception e) {
             ra.addFlashAttribute("flashError", "Could not delete account: " + e.getMessage());
         }

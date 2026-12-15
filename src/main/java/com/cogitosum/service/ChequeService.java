@@ -3,6 +3,7 @@ package com.cogitosum.service;
 import com.cogitosum.entity.*;
 import com.cogitosum.repository.*;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -29,11 +30,14 @@ public class ChequeService {
     private final ChartOfAccountRepository accountRepository;
     private final CurrentCompanyContext companyContext;
     private final TaxCodeService taxCodeService;
+    private final TaxCalculationService taxCalculationService;
+    @Autowired private BillService billService;
 
     public ChequeService(WrittenChequeRepository chequeRepository, GeneralJournalService journalService,
                          GeneralJournalRepository journalRepository, VendorRepository vendorRepository,
                          CustomerRepository customerRepository, ChartOfAccountRepository accountRepository,
-                         CurrentCompanyContext companyContext, TaxCodeService taxCodeService) {
+                         CurrentCompanyContext companyContext, TaxCodeService taxCodeService,
+                         TaxCalculationService taxCalculationService) {
         this.chequeRepository = chequeRepository;
         this.journalService = journalService;
         this.journalRepository = journalRepository;
@@ -42,6 +46,7 @@ public class ChequeService {
         this.accountRepository = accountRepository;
         this.companyContext = companyContext;
         this.taxCodeService = taxCodeService;
+        this.taxCalculationService = taxCalculationService;
     }
 
     public List<WrittenCheque> findAll() {
@@ -82,6 +87,12 @@ public class ChequeService {
             cheque.setReissueOf(original);
         }
         prepareCheque(cheque, companyId);
+        cheque.setVendorDocumentReference(BillService.normalizeVendorDocumentReference(
+                cheque.getVendorDocumentReference()));
+        if (cheque.getVendorDocumentReference() != null) {
+            billService.ensureVendorDocumentReferenceAvailable(cheque.getVendor().getId(),
+                    cheque.getVendorDocumentReference(), "cheque", cheque.getId());
+        }
         return chequeRepository.save(cheque);
     }
 
@@ -103,6 +114,12 @@ public class ChequeService {
             cheque.getExpenses().add(expense);
         }
         prepareCheque(cheque, companyId);
+        cheque.setVendorDocumentReference(BillService.normalizeVendorDocumentReference(
+                submittedCheque.getVendorDocumentReference()));
+        if (cheque.getVendorDocumentReference() != null) {
+            billService.ensureVendorDocumentReferenceAvailable(cheque.getVendor().getId(),
+                    cheque.getVendorDocumentReference(), "cheque", cheque.getId());
+        }
         return chequeRepository.save(cheque);
     }
 
@@ -142,6 +159,8 @@ public class ChequeService {
                 taxEntry.setDebit(taxLine.amount());
                 taxEntry.setCredit(BigDecimal.ZERO);
                 taxEntry.setDescription("Purchase tax " + taxLine.code() + " - cheque " + cheque.getChequeNumber());
+                taxEntry.setTaxAgency(taxLine.snapshot().getTaxItem().getAgency());
+                taxEntry.setTaxItem(taxLine.snapshot().getTaxItem());
                 taxEntry.setLineNumber(line++);
                 journal.getEntries().add(taxEntry);
             }
@@ -221,6 +240,28 @@ public class ChequeService {
         chequeRepository.save(cheque);
     }
 
+    @Transactional(readOnly = true)
+    public WrittenChequeStatus getStatusForReconciliation(Long chequeId) {
+        return chequeRepository.findByIdAndCompanyId(chequeId, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Cheque not found"))
+                .getStatus();
+    }
+
+    @Transactional
+    public void restoreStatusAfterReconciliationReopen(Long chequeId, WrittenChequeStatus previousStatus) {
+        if (previousStatus != WrittenChequeStatus.ISSUED) {
+            throw new IllegalStateException("The saved cheque status cannot be restored safely");
+        }
+        WrittenCheque cheque = chequeRepository.findLockedByIdAndCompanyId(
+                        chequeId, companyContext.requireCompanyId())
+                .orElseThrow(() -> new IllegalArgumentException("Cheque not found"));
+        if (cheque.getStatus() != WrittenChequeStatus.CLEARED) {
+            throw new IllegalStateException("The cheque changed after reconciliation and cannot be reopened");
+        }
+        cheque.setStatus(previousStatus);
+        chequeRepository.save(cheque);
+    }
+
     private Map<String, TaxCode> prepareCheque(WrittenCheque cheque, Long companyId) {
         if (cheque.getVendor() == null || cheque.getVendor().getId() == null
                 || cheque.getBankAccount() == null || cheque.getBankAccount().getId() == null) {
@@ -274,6 +315,7 @@ public class ChequeService {
     private List<TaxLine> taxLines(ChequeExpense expense, Map<String, TaxCode> purchaseTaxCodes,
                                    Long companyId) {
         if (expense.getTax() == null || expense.getTax().isBlank()) {
+            expense.setTaxLines(List.of());
             return List.of();
         }
         TaxCode taxCode = purchaseTaxCodes.get(expense.getTax());
@@ -282,23 +324,27 @@ public class ChequeService {
         }
         TaxGroup group = taxCode.getPurchaseTaxGroup();
         if (group == null || group.getTaxItems() == null) {
+            expense.setTaxLines(List.of());
             return List.of();
         }
 
+        TaxCalculationService.Breakdown breakdown = taxCalculationService.calculate(
+                group, expense.getAmount(), false, companyContext.requireCompany());
+        List<TaxDocumentLine> snapshots = breakdown.lines();
+        snapshots.forEach(line -> line.setChequeExpense(expense));
+        expense.setTaxLines(snapshots);
         List<TaxLine> lines = new ArrayList<>();
-        for (TaxItem item : group.getTaxItems()) {
-            if (Boolean.FALSE.equals(item.getForPurchases())) {
+        for (TaxDocumentLine snapshot : snapshots) {
+            if (snapshot.getTaxAmount().signum() <= 0) {
                 continue;
             }
-            BigDecimal amount = expense.getAmount().multiply(item.getRate()).setScale(2, RoundingMode.HALF_UP);
-            if (amount.signum() <= 0) {
-                continue;
-            }
-            ChartOfAccount taxAccount = item.getItcAccount() == null
+            ChartOfAccount taxAccount = snapshot.getItcAccountNumber() == null
                     ? expense.getAccount()
-                    : accountRepository.findByIdAndCompanyId(item.getItcAccount().getId(), companyId)
+                    : accountRepository.findByCompanyIdAndAccountNumber(
+                            companyId, snapshot.getItcAccountNumber())
                             .orElseThrow(() -> new IllegalArgumentException("Purchase tax account not found"));
-            lines.add(new TaxLine(taxAccount, item.getCode(), amount));
+            lines.add(new TaxLine(taxAccount, snapshot.getTaxItemCode(),
+                    snapshot.getTaxAmount(), snapshot));
         }
         return lines;
     }
@@ -319,6 +365,7 @@ public class ChequeService {
         return prefix + String.format("%0" + digits.length() + "d", Long.parseLong(digits) + 1);
     }
 
-    private record TaxLine(ChartOfAccount account, String code, BigDecimal amount) {
+    private record TaxLine(ChartOfAccount account, String code, BigDecimal amount,
+                           TaxDocumentLine snapshot) {
     }
 }

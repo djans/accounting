@@ -40,6 +40,7 @@ public class CompanyWebController {
         model.addAttribute("manageableCompanyIds", manageableCompanyIds);
         model.addAttribute("canManageCompanies", manageableCompanyIds.contains(companyContext.requireCompanyId()));
         model.addAttribute("canCreateCompany", superAdmin);
+        model.addAttribute("canDeleteCompany", superAdmin && companies.size() > 1);
         model.addAttribute("canManagePostedJournalEditing", !manageableCompanyIds.isEmpty());
         return "companies/list";
     }
@@ -61,6 +62,19 @@ public class CompanyWebController {
         }
         companyContext.selectCompany(id);
         redirectAttributes.addFlashAttribute("companyNotice", "company.switched");
+        return "redirect:/companies";
+    }
+
+    @PostMapping("/{id}/delete")
+    public String delete(@PathVariable Long id, RedirectAttributes redirectAttributes) {
+        try {
+            companyService.deleteCompany(id);
+            redirectAttributes.addFlashAttribute("companyNotice", "company.deleted");
+        } catch (IllegalArgumentException exception) {
+            redirectAttributes.addFlashAttribute("companyError", "company.delete.error.notFound");
+        } catch (IllegalStateException exception) {
+            redirectAttributes.addFlashAttribute("companyError", exception.getMessage());
+        }
         return "redirect:/companies";
     }
 

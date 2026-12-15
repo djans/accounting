@@ -11,7 +11,9 @@ import java.time.LocalDateTime;
         name = "bank_transactions",
         uniqueConstraints = @UniqueConstraint(
                 name = "uk_bank_transactions_company_account_row",
-                columnNames = {"company_id", "bank_account_id", "source_row_hash"}))
+                columnNames = {"company_id", "bank_account_id", "source_row_hash"}),
+        indexes = @Index(name = "uk_bank_transactions_matched_journal_entry",
+                columnList = "matched_journal_entry_id", unique = true))
 public class BankTransaction implements CompanyOwned {
 
     @Id
@@ -64,6 +66,10 @@ public class BankTransaction implements CompanyOwned {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "reconciliation_session_id")
     private BankReconciliationSession reconciliationSession;
+
+    @OneToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "matched_journal_entry_id", unique = true)
+    private JournalEntry matchedJournalEntry;
 
     @Column(nullable = false)
     private LocalDateTime createdAt;
@@ -193,6 +199,14 @@ public class BankTransaction implements CompanyOwned {
 
     public void setReconciliationSession(BankReconciliationSession reconciliationSession) {
         this.reconciliationSession = reconciliationSession;
+    }
+
+    public JournalEntry getMatchedJournalEntry() {
+        return matchedJournalEntry;
+    }
+
+    public void setMatchedJournalEntry(JournalEntry matchedJournalEntry) {
+        this.matchedJournalEntry = matchedJournalEntry;
     }
 
     public LocalDateTime getCreatedAt() {

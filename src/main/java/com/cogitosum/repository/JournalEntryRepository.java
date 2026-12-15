@@ -27,6 +27,8 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, Long
             where entry.journal.company.id = :companyId
               and entry.journal.status in :statuses
               and entry.journal.journalDate <= :throughDate
+              and (entry.account.openingBalanceDate is null
+                   or entry.journal.journalDate > entry.account.openingBalanceDate)
             order by entry.journal.journalDate, entry.journal.id, entry.lineNumber
             """)
     List<JournalEntry> findReportEntriesThroughDate(
@@ -40,6 +42,8 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, Long
             where entry.journal.company.id = :companyId
               and entry.journal.status in :statuses
               and entry.journal.journalDate between :startDate and :endDate
+              and (entry.account.openingBalanceDate is null
+                   or entry.journal.journalDate > entry.account.openingBalanceDate)
             order by entry.journal.journalDate, entry.journal.id, entry.lineNumber
             """)
     List<JournalEntry> findReportEntriesBetweenDates(

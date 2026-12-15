@@ -47,9 +47,21 @@ class BillServiceTest {
     }
 
     @Test
+    void receivingADraftBillPostsItOnce() {
+        Bill draft = bill(BillStatus.DRAFT);
+        when(billRepository.findLockedByIdAndCompanyId(10L, 1L)).thenReturn(Optional.of(draft));
+        when(billRepository.save(draft)).thenReturn(draft);
+
+        Bill received = billService.markBillAsReceived(10L);
+
+        assertEquals(BillStatus.RECEIVED, received.getStatus());
+        verify(billPostingService).postBill(received);
+    }
+
+    @Test
     void cancellationRequiresAReasonAndRetainsItWithTheCancelledBill() {
         Bill received = bill(BillStatus.RECEIVED);
-        when(billRepository.findByIdAndCompanyId(10L, 1L)).thenReturn(Optional.of(received));
+        when(billRepository.findLockedByIdAndCompanyId(10L, 1L)).thenReturn(Optional.of(received));
         when(billRepository.save(received)).thenReturn(received);
 
         assertThrows(IllegalArgumentException.class, () -> billService.cancelBill(10L, "  "));
@@ -65,7 +77,7 @@ class BillServiceTest {
     void partiallyPaidBillsMustHaveTheirPaymentsReversedBeforeCancellation() {
         Bill partiallyPaid = bill(BillStatus.PARTIALLY_PAID);
         partiallyPaid.setPaidAmount(new BigDecimal("25.00"));
-        when(billRepository.findByIdAndCompanyId(10L, 1L)).thenReturn(Optional.of(partiallyPaid));
+        when(billRepository.findLockedByIdAndCompanyId(10L, 1L)).thenReturn(Optional.of(partiallyPaid));
 
         assertThrows(IllegalStateException.class,
                 () -> billService.cancelBill(10L, "Incorrect vendor invoice"));

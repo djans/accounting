@@ -1,0 +1,2 @@
+source_id,invoice_source_id,line_number,description,quantity,unit_price,total
+invoice-line-001,invoice-001,1,Consulting services,1.00,100.00,100.00

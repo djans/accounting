@@ -1,0 +1,11 @@
+source_id,journal_source_id,line_number,account_source_id,debit,credit,cleared,description
+inv-line-1,invoice-journal,1,account-ar,105.00,0.00,false,Invoice receivable
+inv-line-2,invoice-journal,2,account-revenue,0.00,100.00,false,Service revenue
+inv-line-3,invoice-journal,3,account-tax,0.00,5.00,false,GST collected
+bill-line-1,bill-journal,1,account-office,50.00,0.00,false,Office expense
+bill-line-2,bill-journal,2,account-itc,2.50,0.00,false,GST recoverable
+bill-line-3,bill-journal,3,account-ap,0.00,52.50,false,Vendor payable
+payment-line-1,payment-journal,1,account-bank,105.00,0.00,false,Customer payment
+payment-line-2,payment-journal,2,account-ar,0.00,105.00,false,Customer payment
+bill-payment-line-1,bill-payment-journal,1,account-ap,20.00,0.00,false,Vendor payment
+bill-payment-line-2,bill-payment-journal,2,account-bank,0.00,20.00,false,Vendor payment

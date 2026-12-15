@@ -23,7 +23,7 @@ public class CompanyOwnershipMigration implements CommandLineRunner {
         "app_users", "customers", "vendors", "chart_of_accounts", "invoices", "bills",
         "payments", "bill_payments", "general_journals", "general_ledger",
         "tax_agencies", "tax_items", "tax_groups", "tax_codes",
-        "tax_filing_periods", "fiscal_years", "written_cheques",
+        "tax_filing_periods", "tax_filing_settlements", "fiscal_years", "written_cheques",
         "credit_card_charges", "transfers", "bank_transactions"
     );
 

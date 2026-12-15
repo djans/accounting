@@ -39,7 +39,7 @@ import java.util.zip.ZipOutputStream;
 public class DatabaseMigrationWebController {
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseMigrationWebController.class);
-    private static final List<String> EXAMPLE_PACKAGE_FILES = List.of(
+    private static final List<String> EXAMPLE_PACKAGE_FILES_V1 = List.of(
         "manifest.json",
         "accounts.csv",
         "customers.csv",
@@ -50,6 +50,68 @@ public class DatabaseMigrationWebController {
         "bill_lines.csv",
         "journal_entries.csv",
         "journal_lines.csv"
+    );
+    private static final List<String> EXAMPLE_PACKAGE_FILES_V2 = List.of(
+        "manifest.json",
+        "accounts.csv",
+        "customers.csv",
+        "vendors.csv",
+        "invoices.csv",
+        "invoice_lines.csv",
+        "bills.csv",
+        "bill_lines.csv",
+        "journal_entries.csv",
+        "journal_lines.csv",
+        "tax_agencies.csv",
+        "tax_items.csv",
+        "tax_groups.csv",
+        "tax_group_items.csv",
+        "tax_codes.csv",
+        "payments.csv",
+        "bill_payments.csv"
+    );
+    private static final List<String> EXAMPLE_PACKAGE_FILES_V3 = List.of(
+        "manifest.json",
+        "accounts.csv",
+        "customers.csv",
+        "vendors.csv",
+        "invoices.csv",
+        "invoice_lines.csv",
+        "bills.csv",
+        "bill_lines.csv",
+        "journal_entries.csv",
+        "journal_lines.csv",
+        "tax_agencies.csv",
+        "tax_items.csv",
+        "tax_groups.csv",
+        "tax_group_items.csv",
+        "tax_codes.csv",
+        "payments.csv",
+        "bill_payments.csv",
+        "credit_notes.csv",
+        "credit_note_lines.csv"
+    );
+    private static final List<String> EXAMPLE_PACKAGE_FILES_V4 = List.of(
+        "manifest.json",
+        "accounts.csv",
+        "customers.csv",
+        "vendors.csv",
+        "invoices.csv",
+        "invoice_lines.csv",
+        "bills.csv",
+        "bill_lines.csv",
+        "journal_entries.csv",
+        "journal_lines.csv",
+        "tax_agencies.csv",
+        "tax_items.csv",
+        "tax_groups.csv",
+        "tax_group_items.csv",
+        "tax_codes.csv",
+        "payments.csv",
+        "bill_payments.csv",
+        "credit_notes.csv",
+        "credit_note_lines.csv",
+        "tax_document_lines.csv"
     );
 
     private final InitialDataMigrationService migrationService;
@@ -77,11 +139,110 @@ public class DatabaseMigrationWebController {
     @GetMapping(value = "/example-package", produces = "application/zip")
     public ResponseEntity<byte[]> downloadExamplePackage(Authentication authentication) throws IOException {
         requireSuperAdmin(authentication);
+        return createExamplePackage("v1", EXAMPLE_PACKAGE_FILES_V1, "initial-data-migration-v1-example.zip");
+    }
+
+    @GetMapping(value = "/example-package/v2", produces = "application/zip")
+    public ResponseEntity<byte[]> downloadCurrentExamplePackage(Authentication authentication) throws IOException {
+        requireSuperAdmin(authentication);
+        return createExamplePackage("v2", EXAMPLE_PACKAGE_FILES_V2, "initial-data-migration-v2-example.zip");
+    }
+
+    @GetMapping(value = "/example-package/v4", produces = "application/zip")
+    public ResponseEntity<byte[]> downloadVersionFourExamplePackage(Authentication authentication) throws IOException {
+        requireSuperAdmin(authentication);
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
-            for (String filename : EXAMPLE_PACKAGE_FILES) {
+            for (String filename : EXAMPLE_PACKAGE_FILES_V4) {
+                String version = filename.equals("manifest.json") || filename.equals("tax_document_lines.csv")
+                        ? "v4" : filename.startsWith("credit_note") ? "v3" : "v2";
+                ClassPathResource resource = new ClassPathResource("migration/examples/" + version + "/" + filename);
+                byte[] content;
+                try (InputStream input = resource.getInputStream()) {
+                    content = input.readAllBytes();
+                }
+                if (filename.equals("invoices.csv")) {
+                    content = appendCsvRow(content,
+                            "invoice-002,EX-INV-002,customer-001,2026-07-02,2026-08-01,CREDITED,"
+                                    + "50.00,2.50,0.00,0.00,52.50,52.50,QC,Invoice fully paid before full credit");
+                } else if (filename.equals("invoice_lines.csv")) {
+                    content = appendCsvRow(content,
+                            "invoice-line-002,invoice-002,1,Original service,1.00,50.00,50.00");
+                }
+                if (filename.equals("invoices.csv") || filename.equals("bills.csv")
+                        || filename.equals("credit_notes.csv")) {
+                    content = appendCsvColumn(content, "other_tax_amount", "0.00");
+                }
                 zip.putNextEntry(new ZipEntry(filename));
-                ClassPathResource resource = new ClassPathResource("migration/examples/v1/" + filename);
+                zip.write(content);
+                zip.closeEntry();
+            }
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/zip"))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"initial-data-migration-v4-example.zip\"")
+                .body(output.toByteArray());
+    }
+
+    @GetMapping(value = "/example-package/v3", produces = "application/zip")
+    public ResponseEntity<byte[]> downloadVersionThreeExamplePackage(Authentication authentication) throws IOException {
+        requireSuperAdmin(authentication);
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+            for (String filename : EXAMPLE_PACKAGE_FILES_V3) {
+                String version = filename.equals("manifest.json")
+                        || filename.startsWith("credit_note") ? "v3" : "v2";
+                ClassPathResource resource = new ClassPathResource("migration/examples/" + version + "/" + filename);
+                byte[] content;
+                try (InputStream input = resource.getInputStream()) {
+                    content = input.readAllBytes();
+                }
+                if (filename.equals("invoices.csv")) {
+                    content = appendCsvRow(content,
+                        "invoice-002,EX-INV-002,customer-001,2026-07-02,2026-08-01,CREDITED,"
+                            + "50.00,2.50,0.00,0.00,52.50,52.50,QC,Invoice fully paid before full credit");
+                } else if (filename.equals("invoice_lines.csv")) {
+                    content = appendCsvRow(content,
+                        "invoice-line-002,invoice-002,1,Original service,1.00,50.00,50.00");
+                }
+                zip.putNextEntry(new ZipEntry(filename));
+                zip.write(content);
+                zip.closeEntry();
+            }
+        }
+        return ResponseEntity.ok()
+            .contentType(MediaType.parseMediaType("application/zip"))
+            .header(HttpHeaders.CONTENT_DISPOSITION,
+                "attachment; filename=\"initial-data-migration-v3-example.zip\"")
+            .body(output.toByteArray());
+    }
+
+    private byte[] appendCsvRow(byte[] original, String row) {
+        String content = new String(original, StandardCharsets.UTF_8);
+        if (!content.endsWith("\n") && !content.endsWith("\r")) {
+            content += "\n";
+        }
+        return (content + row + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private byte[] appendCsvColumn(byte[] original, String column, String value) {
+        String content = new String(original, StandardCharsets.UTF_8);
+        String[] rows = content.stripTrailing().split("\\R");
+        StringBuilder result = new StringBuilder(rows[0]).append(',').append(column).append('\n');
+        for (int index = 1; index < rows.length; index++) {
+            result.append(rows[index]).append(',').append(value).append('\n');
+        }
+        return result.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private ResponseEntity<byte[]> createExamplePackage(String version, List<String> filenames,
+                                                        String downloadFilename) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+            for (String filename : filenames) {
+                zip.putNextEntry(new ZipEntry(filename));
+                ClassPathResource resource = new ClassPathResource("migration/examples/" + version + "/" + filename);
                 try (InputStream input = resource.getInputStream()) {
                     input.transferTo(zip);
                 }
@@ -91,7 +252,7 @@ public class DatabaseMigrationWebController {
         return ResponseEntity.ok()
             .contentType(MediaType.parseMediaType("application/zip"))
             .header(HttpHeaders.CONTENT_DISPOSITION,
-                "attachment; filename=\"initial-data-migration-v1-example.zip\"")
+                "attachment; filename=\"" + downloadFilename + "\"")
             .body(output.toByteArray());
     }
 
